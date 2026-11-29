@@ -5,8 +5,16 @@
  * The core owns everything solar (source choice, tiles, dim, statistics);
  * this daemon only measures. Every poll it POSTs to the core on
  * 127.0.0.1:10081:
- *   /api/v1/solar/source                   {"app","brand","ok","power_w","today_wh","total_wh","msg"}
+ *   /api/v1/solar/source                   {"app","slot","brand","ok","power_w","today_wh","total_wh","msg"}
  *   /api/v1/marketplace/apps/inverters/state  value/subtitle for the app's own tile
+ *
+ * Two systems (e.g. SolarEdge + GoodWe): the second one is set up in
+ * inverters_2.conf (the core's form, manifest "settings.instances": 2). This
+ * process (system 1) then starts a copy of itself with INV_SLOT=2, which
+ * reads that file, keeps its own state files (<name>_2...) and posts as
+ * "slot":2. Only when the core answered "slots" (1.0.26+): an older core
+ * would mix the two. System 2 hands its tile part to system 1 through a file
+ * in the tmp dir; system 1 posts the tile with both added up.
  *
  * Settings: inverters.conf (KEY=VALUE) next to the binary, written by the
  * core's web form from the "settings" block in manifest.json. Re-read when
@@ -33,6 +41,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/prctl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/time.h>
@@ -50,6 +59,10 @@
 static char g_dir[256] = DEF_DIR;
 static char g_core_host[64] = "127.0.0.1";
 static int  g_core_port = 10081;
+static int  g_slot = 1;                 /* 2 = the second system (started by system 1, INV_SLOT=2) */
+static int  g_core_slots;               /* the core answered "slots": it keeps system 2 apart */
+static int  g_core_answered;            /* the core answered a solar post at all (so g_core_slots is known) */
+static char g_last_src[512];            /* last solar post, resent while the core has not answered */
 
 /* ------------------------------------------------------------ config */
 typedef struct {
@@ -97,15 +110,24 @@ static void logf_(const char * fmt, ...) {
     strftime(ts, sizeof ts, "%Y-%m-%d %H:%M:%S", localtime(&now));
     va_list ap;
     va_start(ap, fmt);
-    fprintf(stdout, "%s [inverters] ", ts);
+    fprintf(stdout, "%s [inverters%s] ", ts, g_slot == 2 ? "#2" : "");
     vfprintf(stdout, fmt, ap);
     fputc('\n', stdout);
     fflush(stdout);
     va_end(ap);
 }
 
+/* A file of system `slot`: system 2 has "_2" before the extension
+ * (inverters.conf -> inverters_2.conf, solaredge.state -> solaredge_2.state,
+ * oauth_callback -> oauth_callback_2), so the two never share state. */
+static void path_of_slot(int slot, char * out, size_t n, const char * name) {
+    const char * dot = strchr(name, '.');
+    if (slot != 2) snprintf(out, n, "%s/%s", g_dir, name);
+    else if (dot) snprintf(out, n, "%s/%.*s_2%s", g_dir, (int)(dot - name), name, dot);
+    else snprintf(out, n, "%s/%s_2", g_dir, name);
+}
 static void path_in_dir(char * out, size_t n, const char * name) {
-    snprintf(out, n, "%s/%s", g_dir, name);
+    path_of_slot(g_slot, out, n, name);
 }
 
 static void set_field(conf_t * c, const char * k, const char * v) {
@@ -327,11 +349,24 @@ static int core_post(const char * path, const char * body) {
             path, g_core_host, g_core_port, (int)strlen(body), body);
         if (n > 0 && n < (int)sizeof req) {
             if (send(s, req, (size_t)n, 0) == n) {
-                char resp[256];
-                ssize_t r = recv(s, resp, sizeof resp - 1, 0);   /* wait for the answer, then close */
+                /* the whole (short) answer, until the core closes: the headers
+                 * and the body can come in separate packets */
+                char resp[512];
+                size_t r = 0;
+                for (;;) {
+                    ssize_t k = recv(s, resp + r, sizeof resp - 1 - r, 0);
+                    if (k <= 0) break;
+                    r += (size_t)k;
+                    if (r >= sizeof resp - 1) break;
+                }
                 if (r > 0) {
                     resp[r] = 0;
                     if (sscanf(resp, "HTTP/%*d.%*d %d", &status) != 1) status = 0;
+                    if (status == 200 && !strcmp(path, "/api/v1/solar/source"))
+                    {
+                        g_core_slots = strstr(resp, "\"slots\"") != NULL;
+                        g_core_answered = 1;
+                    }
                 }
             }
         }
@@ -371,13 +406,114 @@ static const char * brand_name(void) {
     return o ? b : g_conf.type;
 }
 
+/* ---------------------------------------------------- the app's tile
+ * One system's part of the tile. With two systems, system 2 writes its part
+ * to a file in the tmp dir every poll; system 1 reads it and shows the sum. */
+enum { TP_UNSET = 0, TP_OK, TP_ASLEEP, TP_ERROR, TP_OLD_CORE };
+typedef struct {
+    int    state;          /* TP_* */
+    double w;              /* TP_OK: power now */
+    double today;          /* Wh today, < 0 unknown (TP_OK, TP_ASLEEP) */
+    char   why[64];        /* TP_ERROR: short reason */
+} tile_part_t;
+
+#define TILE_PART_STALE_S 900     /* system 2 polls at most every 5 min */
+static int g_slot2_running;       /* system 1: a system-2 process is running */
+
+static void tile_part_path(char * out, size_t n) {
+    snprintf(out, n, "%s/inv-tile-2-%s", tmp_dir(), APP_ID);
+}
+
+static void tile_part_store(const tile_part_t * p) {
+    char path[300], tmp[310];
+    tile_part_path(path, sizeof path);
+    snprintf(tmp, sizeof tmp, "%s.new", path);
+    FILE * f = fopen(tmp, "w");
+    if (!f) return;
+    fprintf(f, "%d %.0f %.0f %s\n", p->state, p->w, p->today, p->why);
+    if (fclose(f) == 0) rename(tmp, path);
+    else unlink(tmp);
+}
+
+/* 1 = system 2 runs and its part is fresh */
+static int tile_part_load(tile_part_t * p) {
+    if (!g_slot2_running) return 0;
+    char path[300], line[200];
+    tile_part_path(path, sizeof path);
+    struct stat st;
+    if (stat(path, &st) != 0 || time(NULL) - st.st_mtime > TILE_PART_STALE_S) return 0;
+    FILE * f = fopen(path, "r");
+    if (!f) return 0;
+    int got = fgets(line, sizeof line, f) != NULL;
+    fclose(f);
+    if (!got) return 0;
+    memset(p, 0, sizeof *p);
+    int k = 0;
+    if (sscanf(line, "%d %lf %lf %n", &p->state, &p->w, &p->today, &k) < 3) return 0;
+    snprintf(p->why, sizeof p->why, "%s", line + k);
+    p->why[strcspn(p->why, "\r\n")] = 0;
+    return p->state >= TP_UNSET && p->state <= TP_ERROR;
+}
+
+/* Tile value + subtitle for system 1 (p) and, if it runs, system 2 (p2). */
+static void tile_text(const tile_part_t * p, const tile_part_t * p2,
+                      char * val, size_t valn, char * sub, size_t subn) {
+    char k[48];
+    sub[0] = 0;
+    if (p->state == TP_OLD_CORE) {
+        snprintf(val, valn, "-");
+        snprintf(sub, subn, "Vereist FreeToon %s", MIN_CORE);
+        return;
+    }
+    if (p2 && p2->state == TP_UNSET) p2 = NULL;
+    if (!p2 || p->state == TP_UNSET) {
+        const tile_part_t * q = p2 ? p2 : p;     /* only system 2 set up: show that one */
+        switch (q->state) {
+        case TP_OK:
+            snprintf(val, valn, "%.0f W", q->w);
+            if (q->today >= 0) { fmt_kwh(q->today, k, sizeof k); snprintf(sub, subn, "Vandaag %s", k); }
+            break;
+        case TP_ASLEEP:
+            snprintf(val, valn, "0 W");
+            if (q->today >= 0) { fmt_kwh(q->today, k, sizeof k); snprintf(sub, subn, "Slaapt, vandaag %s", k); }
+            else snprintf(sub, subn, "Slaapt (geen zon)");
+            break;
+        case TP_ERROR:
+            snprintf(val, valn, "-");
+            snprintf(sub, subn, "%s", q->why);
+            break;
+        default:
+            snprintf(val, valn, "-");
+            snprintf(sub, subn, "Niet ingesteld");
+        }
+        return;
+    }
+    /* both systems: the sum; a system without a reading is named by its number */
+    const tile_part_t * ps[2] = { p, p2 };
+    double w = 0, today = 0;
+    int any_val = 0, any_today = 0, asleep = 0;
+    for (int i = 0; i < 2; i++) {
+        if (ps[i]->state == TP_OK) { w += ps[i]->w; any_val = 1; }
+        if (ps[i]->state == TP_ASLEEP) { any_val = 1; asleep++; }
+        if ((ps[i]->state == TP_OK || ps[i]->state == TP_ASLEEP) && ps[i]->today >= 0) { today += ps[i]->today; any_today = 1; }
+    }
+    snprintf(val, valn, any_val ? "%.0f W" : "-", w);
+    for (int i = 0; i < 2; i++)
+        if (ps[i]->state == TP_ERROR) { snprintf(sub, subn, "%d: %s", i + 1, ps[i]->why); return; }
+    if (any_today) {
+        fmt_kwh(today, k, sizeof k);
+        snprintf(sub, subn, asleep == 2 ? "Slapen, vandaag %s" : "Vandaag %s", k);
+    } else if (asleep == 2) snprintf(sub, subn, "Slapen (geen zon)");
+}
+
 static void report(int ok, const inv_reading_t * r, const char * msg) {
     char m[200], body[512];
     json_esc(msg ? msg : "", m, sizeof m);
     snprintf(body, sizeof body,
-        "{\"app\":\"" APP_ID "\",\"brand\":\"%s\",\"ok\":%d,\"power_w\":%.0f,"
+        "{\"app\":\"" APP_ID "\",\"slot\":%d,\"brand\":\"%s\",\"ok\":%d,\"power_w\":%.0f,"
         "\"today_wh\":%.0f,\"total_wh\":%.0f,\"msg\":\"%s\"}",
-        brand_name(), ok, ok ? r->power_w : 0.0, ok ? r->today_wh : -1.0, ok ? r->total_wh : -1.0, m);
+        g_slot, brand_name(), ok, ok ? r->power_w : 0.0, ok ? r->today_wh : -1.0, ok ? r->total_wh : -1.0, m);
+    snprintf(g_last_src, sizeof g_last_src, "%s", body);
     int st = core_post("/api/v1/solar/source", body);
     /* A core before 1.0.18 has no solar source endpoint (404, or 401 when its
      * web login is on, as the path is not public there): the readings go
@@ -405,50 +541,51 @@ static void report(int ok, const inv_reading_t * r, const char * msg) {
         g_good_yday = lt.tm_yday;
     }
 
-    char val[32], sub[80], tile[220];
+    tile_part_t p;
+    memset(&p, 0, sizeof p);
+    p.today = -1;
     if (old_core) {
-        snprintf(val, sizeof val, "-");
-        snprintf(sub, sizeof sub, "Vereist FreeToon %s", MIN_CORE);
+        p.state = TP_OLD_CORE;
     } else if (ok) {
-        snprintf(val, sizeof val, "%.0f W", r->power_w);
-        if (r->today_wh >= 0) {
-            char k[48];
-            fmt_kwh(r->today_wh, k, sizeof k);
-            snprintf(sub, sizeof sub, "Vandaag %s", k);
-        } else sub[0] = 0;
+        p.state = TP_OK;
+        p.w = r->power_w;
+        p.today = r->today_wh;
     } else if (!g_conf.type[0]) {
-        snprintf(val, sizeof val, "-");
-        snprintf(sub, sizeof sub, "Niet ingesteld");
+        p.state = TP_UNSET;
     } else if (g_good_t && now - g_good_t < 20 * 3600 &&
                (g_good_w < 150 || lt.tm_hour >= 17 || lt.tm_hour < 8)) {
-        snprintf(val, sizeof val, "0 W");
-        if (g_good_yday == lt.tm_yday && g_good_today >= 0) {
-            char k[48];
-            fmt_kwh(g_good_today, k, sizeof k);
-            snprintf(sub, sizeof sub, "Slaapt, vandaag %s", k);
-        } else {
-            snprintf(sub, sizeof sub, "Slaapt (geen zon)");
-        }
+        p.state = TP_ASLEEP;
+        if (g_good_yday == lt.tm_yday && g_good_today >= 0) p.today = g_good_today;
     } else {
         /* the reason in short: the part in brackets ("time-out", "TLS-fout",
          * ...) when there is one, else the message itself */
-        char why[64];
+        p.state = TP_ERROR;
         const char * m0 = msg ? msg : "";
         const char * o = strrchr(m0, '(');
         if (o && strchr(o, ')')) {
             size_t l = (size_t)(strchr(o, ')') - o - 1);
-            if (l >= sizeof why) l = sizeof why - 1;
-            memcpy(why, o + 1, l);
-            why[l] = 0;
+            if (l >= sizeof p.why) l = sizeof p.why - 1;
+            memcpy(p.why, o + 1, l);
+            p.why[l] = 0;
         } else {
-            snprintf(why, sizeof why, "%.63s", m0[0] ? m0 : "geen verbinding");
+            snprintf(p.why, sizeof p.why, "%.63s", m0[0] ? m0 : "geen verbinding");
         }
-        if (why[0] >= 'a' && why[0] <= 'z') why[0] = (char)(why[0] - 'a' + 'A');
-        if (strlen(why) > 30) { why[27] = '.'; why[28] = '.'; why[29] = '.'; why[30] = 0; }
-        snprintf(val, sizeof val, "-");
-        snprintf(sub, sizeof sub, "%s", why);
+        for (char * c = p.why; *c; c++) if (*c == '\n' || *c == '\r' || *c == '\t') *c = ' ';
+        if (p.why[0] >= 'a' && p.why[0] <= 'z') p.why[0] = (char)(p.why[0] - 'a' + 'A');
+        if (strlen(p.why) > 30) { p.why[27] = '.'; p.why[28] = '.'; p.why[29] = '.'; p.why[30] = 0; }
     }
-    snprintf(tile, sizeof tile, "{\"value\":\"%s\",\"subtitle\":\"%s\",\"alert\":\"\"}", val, sub);
+
+    /* System 2: hand the part to system 1, which posts the tile for both. */
+    if (g_slot == 2) {
+        tile_part_store(&p);
+        return;
+    }
+    tile_part_t p2;
+    int have2 = tile_part_load(&p2);
+    char val[32], sub[80], esub[170], tile[260];
+    tile_text(&p, have2 ? &p2 : NULL, val, sizeof val, sub, sizeof sub);
+    json_esc(sub, esub, sizeof esub);
+    snprintf(tile, sizeof tile, "{\"value\":\"%s\",\"subtitle\":\"%s\",\"alert\":\"\"}", val, esub);
     core_post("/api/v1/marketplace/apps/" APP_ID "/state", tile);
 }
 
@@ -1798,7 +1935,7 @@ static const char * env_or(const char * name, const char * dflt) {
     const char * e = getenv(name);           /* test servers (tests only) */
     return (e && *e) ? e : dflt;
 }
-static void jar_path(char * out, size_t n) { snprintf(out, n, "%s/inv-cookies-%s", tmp_dir(), APP_ID); }
+static void jar_path(char * out, size_t n) { snprintf(out, n, "%s/inv-cookies-%s%s", tmp_dir(), APP_ID, g_slot == 2 ? "-2" : ""); }
 static void md5_hex(const char * s, char out[33]) {
     uint8_t d[16];
     inv_md5(s, strlen(s), d);
@@ -2233,10 +2370,87 @@ static int poll_mbprofile(const inv_mb_profile_t * p, inv_reading_t * rd, char *
 
 /* --------------------------------------------------------------- main */
 static volatile sig_atomic_t g_stop;
+/* ------------------------------------------- system 2 (second inverter)
+ * System 1 runs a copy of this binary for system 2 while inverters_2.conf
+ * names a brand and the core keeps two systems apart (g_core_slots). */
+static pid_t  g_child;               /* system 2's pid, 0 = not running */
+static time_t g_child_next;          /* no restart before this (it stopped) */
+static char * const * g_argv;
+
+/* TYPE in system 2's settings file ("" = not set up). */
+static void slot2_type(char * out, size_t n) {
+    char path[300], line[256];
+    out[0] = 0;
+    path_of_slot(2, path, sizeof path, CONF_NAME);
+    FILE * f = fopen(path, "r");
+    if (!f) return;
+    while (fgets(line, sizeof line, f))
+        if (!strncmp(line, "TYPE=", 5)) {
+            line[strcspn(line, "\r\n")] = 0;
+            snprintf(out, n, "%.60s", line + 5);
+        }
+    fclose(f);
+}
+
+static void child_stop(void) {
+    if (g_child <= 0) return;
+    kill(g_child, SIGTERM);
+    for (int i = 0; i < 100; i++) {           /* up to 10 s: it may be in a curl call */
+        if (waitpid(g_child, NULL, WNOHANG) == g_child) { g_child = 0; break; }
+        usleep(100 * 1000);
+    }
+    if (g_child > 0) { kill(g_child, SIGKILL); waitpid(g_child, NULL, 0); g_child = 0; }
+    g_slot2_running = 0;
+}
+
+static void child_check(void) {
+    if (g_slot != 1) return;
+    time_t now = time(NULL);
+    int st;
+    if (g_child > 0 && waitpid(g_child, &st, WNOHANG) == g_child) {
+        logf_("system 2 stopped (%s %d), restarting in 30 s",
+              WIFSIGNALED(st) ? "signal" : "exit", WIFSIGNALED(st) ? WTERMSIG(st) : WEXITSTATUS(st));
+        g_child = 0;
+        g_slot2_running = 0;
+        g_child_next = now + 30;
+    }
+    char t[64];
+    slot2_type(t, sizeof t);
+    static int old_core_logged;
+    if (t[0] && !g_core_slots && g_core_answered) {
+        if (!old_core_logged) logf_("system 2 is set up (%s), but this FreeToon keeps only one system: needs 1.0.26 or newer", t);
+        old_core_logged = 1;
+    } else old_core_logged = 0;
+    int want = t[0] && g_core_slots;
+    if (!want) {
+        if (g_child > 0) { logf_("system 2 no longer set up: stopping it"); child_stop(); }
+        return;
+    }
+    if (g_child > 0 || now < g_child_next) return;
+    pid_t pid = fork();
+    if (pid < 0) { g_child_next = now + 30; return; }
+    if (pid == 0) {
+        setenv("INV_SLOT", "2", 1);
+        execv("/proc/self/exe", g_argv);
+        execv(g_argv[0], g_argv);           /* binary replaced meanwhile */
+        _exit(127);
+    }
+    g_child = pid;
+    g_slot2_running = 1;
+    logf_("system 2 started (%s, pid %d)", t, (int)pid);
+}
+
 static void on_sig(int s) { (void)s; g_stop = 1; }
 
 int main(int argc, char ** argv) {
-    (void)argc; (void)argv;
+    (void)argc;
+    g_argv = argv;
+    const char * sl = getenv("INV_SLOT");
+    if (sl && atoi(sl) == 2) {
+        g_slot = 2;
+        prctl(PR_SET_PDEATHSIG, SIGTERM);     /* system 1 gone: stop too */
+        if (getppid() == 1) return 0;
+    }
     const char * d = getenv("INV_DIR");
     if (d && *d) snprintf(g_dir, sizeof g_dir, "%s", d);
     const char * core = getenv("INV_CORE");
@@ -2251,7 +2465,11 @@ int main(int argc, char ** argv) {
     signal(SIGTERM, on_sig);
     signal(SIGINT, on_sig);
     signal(SIGPIPE, SIG_IGN);
-    logf_("started (settings in %s/%s)", g_dir, CONF_NAME);
+    {
+        char cp[300];
+        path_in_dir(cp, sizeof cp, CONF_NAME);
+        logf_("started (settings in %s)", cp);
+    }
 
     char last_msg[200] = "-";
     int last_ok = -1, zero_polls = 0;
@@ -2312,6 +2530,7 @@ int main(int argc, char ** argv) {
         else snprintf(msg, sizeof msg, "onbekend type '%s'", t);
 
         report(ok, &rd, ok ? "" : msg);
+        child_check();        /* after report(): it learned whether the core has slots */
         if (ok != last_ok || (!ok && strcmp(msg, last_msg))) {
             if (ok) logf_("reading: %.0f W, today %.0f Wh, total %.0f Wh", rd.power_w, rd.today_wh, rd.total_wh);
             else logf_("no reading: %s", msg);
@@ -2332,6 +2551,15 @@ int main(int argc, char ** argv) {
         for (int i = 0; i < wait && !g_stop; i++) {
             sleep(1);
             if (i % 5 == 4) {
+                if (g_slot == 1 && !g_core_answered && g_last_src[0] && i % 15 == 14) {
+                    /* the core was not up yet (boot, restart): resend the last
+                     * reading so it learns about system 2 without a new poll */
+                    char t2[64];
+                    slot2_type(t2, sizeof t2);
+                    if (t2[0]) core_post("/api/v1/solar/source", g_last_src);
+                }
+                child_check();
+                if (g_slot == 2 && getppid() == 1) g_stop = 1;     /* system 1 gone */
                 char path[300];
                 struct stat st;
                 path_in_dir(path, sizeof path, CONF_NAME);
@@ -2342,6 +2570,7 @@ int main(int argc, char ** argv) {
             }
         }
     }
+    child_stop();
     logf_("stopped");
     return 0;
 }

@@ -50,6 +50,17 @@ The brand maps (`MB_PROFILES` in inv_drivers.c) come from community register lis
 - Every poll (30 s, 2 min at night or for the cloud) the daemon POSTs to the
   core on 127.0.0.1:10081: `/api/v1/solar/source` (power, today, lifetime) and
   `/api/v1/marketplace/apps/inverters/state` (its own tile).
+- Two systems (e.g. SolarEdge + GoodWe, BACKLOG #113 in freetoon-lvgl): the
+  manifest's `"settings": {"instances": 2}` makes the /solar page show a second
+  form, stored in `inverters_2.conf`. While that file names a brand and the
+  core answered the source post with `"slots"` (FreeToon 1.0.26+), the daemon
+  (system 1) runs a copy of itself with `INV_SLOT=2`: it reads
+  `inverters_2.conf`, keeps its own state files (`<name>_2...`, cookie jar
+  `-2`), logs as `[inverters#2]` and posts `"slot":2`. It is restarted 30 s
+  after it stops, stopped when the brand is cleared, and dies with system 1.
+  The tile shows both added up (system 2 hands its part over in
+  `inv-tile-2-inverters` in the tmp dir). With an older core system 2 stays
+  off (logged once), so the two can never overwrite each other there.
 - HTTP goes through the Toon's `curl`; arguments (tokens, passwords) are
   passed in a 0600 config file that is removed right after, never on the
   command line. Nothing secret is logged. `INV_DEBUG=1` logs each request's
