@@ -1810,6 +1810,18 @@ static int poll_sma(inv_reading_t * rd, char * msg, size_t msgn) {
 }
 /* Domoticz (DOM-DOUBLE1/2): one idx or two ("12+19") added up; Usage W,
  * CounterToday / Data kWh. New API (2023.2+) first, then the old one. */
+/* Add one getdevices answer's first device (Usage W, CounterToday / Data kWh). */
+static int dz_take(const char * body, double * w, double * today, double * total) {
+    if (!mj_find(body, "result[0]", NULL)) return 0;
+    char u[48] = "", ct[48] = "", d[48] = "";
+    mj_str(body, "result[0].Usage", u, sizeof u);
+    mj_str(body, "result[0].CounterToday", ct, sizeof ct);
+    mj_str(body, "result[0].Data", d, sizeof d);
+    *w += atof(u);
+    *today += atof(ct) * 1000.0;
+    *total += atof(d) * 1000.0;
+    return 1;
+}
 static int dz_one(const char * idx, double * w, double * today, double * total, char * msg, size_t msgn) {
     static const char * const paths[2] = { "/json.htm?type=command&param=getdevices&rid=%s", "/json.htm?type=devices&rid=%s" };
     for (int k = 0; k < 2; k++) {
@@ -1817,21 +1829,27 @@ static int dz_one(const char * idx, double * w, double * today, double * total, 
         snprintf(path, sizeof path, paths[k], idx);
         resp_t r;
         int ok = local_get(path, NULL, &r, msg, msgn);
-        if (ok && mj_find(r.body, "result[0]", NULL)) {
-            char u[48] = "", ct[48] = "", d[48] = "";
-            mj_str(r.body, "result[0].Usage", u, sizeof u);
-            mj_str(r.body, "result[0].CounterToday", ct, sizeof ct);
-            mj_str(r.body, "result[0].Data", d, sizeof d);
-            *w += atof(u);
-            *today += atof(ct) * 1000.0;
-            *total += atof(d) * 1000.0;
-            resp_free(&r);
-            return 1;
-        }
+        if (ok && dz_take(r.body, w, today, total)) { resp_free(&r); return 1; }
         resp_free(&r);
         if (!ok && strstr(msg, "geen verbinding")) return 0;
     }
-    snprintf(msg, msgn, "Domoticz: apparaat idx %s niet gevonden", idx);
+    /* Not given to us: Domoticz with a login hides devices from a request
+     * without one (fine while it trusted the Toon's address). Ask FreeToon,
+     * which signs in to Domoticz with the user / password of its own
+     * Domoticz settings (core 1.0.30+, loopback only). */
+    {
+        char url[120];
+        const char * base = getenv("INV_CORE_URL");          /* tests only */
+        snprintf(url, sizeof url, "%s/api/v1/domoticz/device?idx=%s",
+                 (base && *base) ? base : "http://127.0.0.1:10081", idx);
+        resp_t r;
+        int got = http_req(url, NULL, NULL, NULL, 0, 20, &r) == 0 && r.code == 200 &&
+                  dz_take(r.body, w, today, total);
+        resp_free(&r);
+        if (got) return 1;
+    }
+    snprintf(msg, msgn, "Domoticz: apparaat idx %s niet gevonden (Domoticz met login: vul gebruiker en "
+                        "wachtwoord in bij Instellingen > Domoticz op de Toon)", idx);
     return 0;
 }
 static int poll_domoticz(inv_reading_t * rd, char * msg, size_t msgn) {

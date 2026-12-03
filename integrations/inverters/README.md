@@ -24,7 +24,7 @@ permission.
 | `saj_local` | SAJ real_time_data.xml (local) | IP. p-ac W, e-today / e-total kWh. Port of SAJ1. |
 | `fp4all` | FP4ALL datalogger status.xml (local) | IP. gauge_power W, energy_today / energy_total Wh. Port of FP4ALL. |
 | `opendtu` | openDTU (Hoymiles, local) | IP. /api/livedata/status total.Power W, YieldDay Wh, YieldTotal kWh. Port of OPENDTU1. |
-| `domoticz` | Domoticz solar device | host:port + IDX, or two as `12+19` (added up). Usage W, CounterToday / Data kWh; new getdevices API, then the old one. Port of DOM-DOUBLE1/2. |
+| `domoticz` | Domoticz solar device | host:port + IDX, or two as `12+19` (added up). Usage W, CounterToday / Data kWh; new getdevices API, then the old one. Port of DOM-DOUBLE1/2. A Domoticz that no longer trusts the Toon (user + password in FreeToon) hides the device from this login-less request: then the app asks FreeToon (`GET /api/v1/domoticz/device?idx=N` on 127.0.0.1:10081, core 1.0.30+), which uses its own Domoticz login. |
 | `pvoutput` | PVOutput (cloud) | API key + system id. getstatus.jsp (today Wh, power W) + getstatistic.jsp (lifetime Wh); every 5 min (60 calls/hour limit). Port of PVOUTPUT1. `INV_PVO_API` = test server. |
 | `solax_cloud` | SolaxCloud (cloud) | Token id + wifi-dongle registration number. getRealtimeInfo acpower W, yieldtoday / yieldtotal kWh; every 5 min. Port of SOLAX1. `INV_SOLAX_API` = test server. |
 | `growatt_cloud` | Growatt portal | Username + password. newTwoLoginAPI.do (password = MD5 hex with '0' at even positions replaced by 'c'; server-api.growatt.com, server.growatt.com on 405), session cookie kept in a jar, newPlantAPI.do getUserCenterEnertyDataTwo: powerValue W, todayValue / totalValue kWh. Port of GROW1. `INV_GROWATT_API` / `INV_GROWATT_API2` = test servers. |
