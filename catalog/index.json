@@ -67,7 +67,7 @@
       "id": "camera",
       "name": "Deurbel & Camera",
       "version": "1.0.0",
-      "description": "Deurbel- en camerameldingen via webhook op poort 8765 en live video overlay.",
+      "description": "Alleen voor live video op een Toon 1 (oude videoroute); werkt niet op een Toon 2. Voor de deurbelpopup met camerabeeld is geen app nodig: die zit in FreeToon zelf (Instellingen > Home Assistant > deurbel, of POST /api/doorbell).",
       "url": "https://raw.githubusercontent.com/ToonzDev/freetoon-integrations/main/packages/camera.tgz"
     },
     {
