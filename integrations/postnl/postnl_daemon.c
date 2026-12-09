@@ -602,6 +602,10 @@ static void fetch_and_update(int force_login) {
         post_to_freetoon("PostNL", "Instellen", "Vul account in", "");
         return;
     }
+    if (access(INBOX_PATH, F_OK) != 0) {
+        write_state_file(STATE_PATH, 1, 0, "Bezig met ophalen...", NULL, 0, NULL, 0);
+        post_to_freetoon("PostNL", "Laden...", "Gegevens ophalen", "");
+    }
     int rc = run_postnl_script(force_login);
     process_inbox(rc);
 }

@@ -453,8 +453,14 @@ static void load_state_and_refresh(void) {
     int configured = json_get_int(buf, "configured", 0);
     int err = json_get_int(buf, "error", 0);
     if (!configured) {
-        add_message_card(0xf97316, "Geen PostNL account ingesteld",
-                         "Tik op het tandwiel rechtsboven om uw e-mailadres en wachtwoord in te voeren.");
+        if (!s_user[0] || !s_pass[0]) read_config();
+        if (s_user[0] && s_pass[0]) {
+            add_message_card(0xf97316, "PostNL gegevens worden opgehaald...",
+                             "Een moment geduld a.u.b.");
+        } else {
+            add_message_card(0xf97316, "Geen PostNL account ingesteld",
+                             "Tik op het tandwiel rechtsboven om uw e-mailadres en wachtwoord in te voeren.");
+        }
         free(buf);
         return;
     }
@@ -522,9 +528,14 @@ static void load_state_and_refresh(void) {
     }
 
     if (shown == 0) {
-        add_message_card(0xf97316,
-                         s_show_sent ? "Geen verstuurde pakketten gevonden."
-                                     : "Geen ontvangen pakketten gevonden.", "");
+        if (strcmp(lastupd, "Bezig met ophalen...") == 0) {
+            add_message_card(0xf97316, "PostNL gegevens worden opgehaald...",
+                             "Een moment geduld a.u.b.");
+        } else {
+            add_message_card(0xf97316,
+                             s_show_sent ? "Geen verstuurde pakketten gevonden."
+                                         : "Geen ontvangen pakketten gevonden.", "");
+        }
     }
     free(buf);
 }

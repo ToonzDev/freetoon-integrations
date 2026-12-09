@@ -109,7 +109,7 @@
     {
       "id": "postnl",
       "name": "PostNL Pakketten",
-      "version": "1.0.1",
+      "version": "1.0.2",
       "description": "Volg inkomende en verstuurde PostNL pakketten via uw Mijn PostNL account, inclusief bezorgtijdvak en meldingen.",
       "url": "https://raw.githubusercontent.com/ToonzDev/freetoon-integrations/main/packages/postnl.tgz"
     }
