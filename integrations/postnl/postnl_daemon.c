@@ -167,8 +167,16 @@ static int import_legacy_settings(const char *src_path, const char *dst_conf) {
     return 0;
 }
 
+static char g_tile_title[64] = "";
+static char g_tile_val[64] = "";
+static char g_tile_sub[128] = "";
+
 static int post_to_freetoon(const char *title, const char *val,
                             const char *sub, const char *alert_txt) {
+    if (title && title[0]) snprintf(g_tile_title, sizeof(g_tile_title), "%s", title);
+    if (val)   snprintf(g_tile_val,   sizeof(g_tile_val),   "%s", val);
+    if (sub)   snprintf(g_tile_sub,   sizeof(g_tile_sub),   "%s", sub);
+
     int s = socket(AF_INET, SOCK_STREAM, 0);
     if (s < 0) return -1;
     struct sockaddr_in a = {0};
@@ -692,7 +700,12 @@ int main(int argc, char **argv) {
     fprintf(stderr, "[postnl] starting (user='%s' interval=%dm history=%dm notify=%d)\n",
             g_user, g_interval_min, g_history_months, g_notify);
 
+    if (g_user[0] && g_pass[0] && access(INBOX_PATH, F_OK) == 0) {
+        process_inbox(0);
+    }
+
     time_t last_poll = 0;
+    time_t last_push = time(NULL);
     while (g_running) {
         int need_poll = 0;
         int force_login = 0;
@@ -718,6 +731,10 @@ int main(int argc, char **argv) {
         if (need_poll) {
             fetch_and_update(force_login);
             last_poll = time(NULL);
+            last_push = last_poll;
+        } else if (g_tile_val[0] && now - last_push >= 30) {
+            post_to_freetoon(g_tile_title, g_tile_val, g_tile_sub, "");
+            last_push = now;
         }
         sleep(1);
     }
