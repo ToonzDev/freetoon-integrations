@@ -95,7 +95,7 @@
     {
       "id": "daikin",
       "name": "Daikin Airco",
-      "version": "1.0.2",
+      "version": "1.0.3",
       "description": "Bedien en monitor tot 4 Daikin airco-units via de lokale WiFi API (aan/uit, modus, temperatuur, ventilator en swing).",
       "url": "https://raw.githubusercontent.com/ToonzDev/freetoon-integrations/main/packages/daikin.tgz"
     },
@@ -109,7 +109,7 @@
     {
       "id": "postnl",
       "name": "PostNL Pakketten",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "description": "Volg inkomende en verstuurde PostNL pakketten via uw Mijn PostNL account, inclusief bezorgtijdvak en meldingen.",
       "url": "https://raw.githubusercontent.com/ToonzDev/freetoon-integrations/main/packages/postnl.tgz"
     }
