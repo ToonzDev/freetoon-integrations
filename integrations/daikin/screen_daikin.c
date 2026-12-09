@@ -430,7 +430,7 @@ lv_obj_t * screen_create(void) {
 
     s_btn_power = lv_btn_create(card);
     lv_obj_set_size(s_btn_power, SX(110), SY(56));
-    lv_obj_set_pos(s_btn_power, SX(250), SY(26));
+    lv_obj_align(s_btn_power, LV_ALIGN_RIGHT_MID, SX(-280), 0);
     lv_obj_add_event_cb(s_btn_power, on_power_click, LV_EVENT_CLICKED, NULL);
     s_lbl_power = lv_label_create(s_btn_power);
     lv_obj_set_style_text_font(s_lbl_power, SF(20), 0);
@@ -438,7 +438,7 @@ lv_obj_t * screen_create(void) {
 
     lv_obj_t *b_minus = lv_btn_create(card);
     lv_obj_set_size(b_minus, SX(64), SY(56));
-    lv_obj_set_pos(b_minus, SX(400), SY(26));
+    lv_obj_align(b_minus, LV_ALIGN_RIGHT_MID, SX(-196), 0);
     lv_obj_set_style_bg_color(b_minus, lv_color_hex(THEME_BTN_BG), 0);
     lv_obj_add_event_cb(b_minus, on_temp_delta, LV_EVENT_CLICKED, (void *)(intptr_t)-5);
     lv_obj_t *lm = lv_label_create(b_minus);
@@ -447,13 +447,15 @@ lv_obj_t * screen_create(void) {
     lv_obj_center(lm);
 
     s_lbl_setpoint = lv_label_create(card);
+    lv_obj_set_width(s_lbl_setpoint, SX(96));
+    lv_obj_set_style_text_align(s_lbl_setpoint, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_style_text_font(s_lbl_setpoint, SF(30), 0);
     lv_obj_set_style_text_color(s_lbl_setpoint, lv_color_hex(THEME_TEXT_HI), 0);
-    lv_obj_set_pos(s_lbl_setpoint, SX(480), SY(34));
+    lv_obj_align(s_lbl_setpoint, LV_ALIGN_RIGHT_MID, SX(-88), 0);
 
     lv_obj_t *b_plus = lv_btn_create(card);
     lv_obj_set_size(b_plus, SX(64), SY(56));
-    lv_obj_set_pos(b_plus, SX(585), SY(26));
+    lv_obj_align(b_plus, LV_ALIGN_RIGHT_MID, SX(-12), 0);
     lv_obj_set_style_bg_color(b_plus, lv_color_hex(THEME_BTN_BG), 0);
     lv_obj_add_event_cb(b_plus, on_temp_delta, LV_EVENT_CLICKED, (void *)(intptr_t)5);
     lv_obj_t *lp = lv_label_create(b_plus);
@@ -464,31 +466,37 @@ lv_obj_t * screen_create(void) {
     /* Mode row */
     for (int i = 0; i < 5; i++) {
         s_mode_btns[i] = lv_btn_create(s_modal);
-        lv_obj_set_size(s_mode_btns[i], SX(130), SY(44));
-        lv_obj_set_pos(s_mode_btns[i], SX(16) + i * SX(138), SY(252));
+        lv_obj_set_size(s_mode_btns[i], SX(186), SY(68));
+        lv_obj_set_pos(s_mode_btns[i], SX(16) + i * SX(201), SY(254));
+        lv_obj_set_style_radius(s_mode_btns[i], 10, 0);
         lv_obj_add_event_cb(s_mode_btns[i], on_mode_click, LV_EVENT_CLICKED, (void *)(intptr_t)i);
         lv_obj_t *ml = lv_label_create(s_mode_btns[i]);
         lv_label_set_text(ml, s_mode_lbls[i]);
+        lv_obj_set_style_text_font(ml, SF(20), 0);
         lv_obj_center(ml);
     }
 
     /* Fan + Swing row */
     for (int i = 0; i < 5; i++) {
         s_fan_btns[i] = lv_btn_create(s_modal);
-        lv_obj_set_size(s_fan_btns[i], SX(96), SY(44));
-        lv_obj_set_pos(s_fan_btns[i], SX(16) + i * SX(104), SY(312));
+        lv_obj_set_size(s_fan_btns[i], SX(138), SY(68));
+        lv_obj_set_pos(s_fan_btns[i], SX(16) + i * SX(150), SY(340));
+        lv_obj_set_style_radius(s_fan_btns[i], 10, 0);
         lv_obj_add_event_cb(s_fan_btns[i], on_fan_click, LV_EVENT_CLICKED, (void *)(intptr_t)i);
         lv_obj_t *fl = lv_label_create(s_fan_btns[i]);
         lv_label_set_text(fl, s_fan_lbls[i]);
+        lv_obj_set_style_text_font(fl, SF(20), 0);
         lv_obj_center(fl);
     }
 
     s_btn_swing = lv_btn_create(s_modal);
-    lv_obj_set_size(s_btn_swing, SX(150), SY(44));
-    lv_obj_set_pos(s_btn_swing, SX(544), SY(312));
+    lv_obj_set_size(s_btn_swing, SX(236), SY(68));
+    lv_obj_set_pos(s_btn_swing, SX(770), SY(340));
+    lv_obj_set_style_radius(s_btn_swing, 10, 0);
     lv_obj_set_style_bg_color(s_btn_swing, lv_color_hex(THEME_BTN_BG), 0);
     lv_obj_add_event_cb(s_btn_swing, on_swing_click, LV_EVENT_CLICKED, NULL);
     s_lbl_swing = lv_label_create(s_btn_swing);
+    lv_obj_set_style_text_font(s_lbl_swing, SF(20), 0);
     lv_obj_center(s_lbl_swing);
 
     refresh_ui();
