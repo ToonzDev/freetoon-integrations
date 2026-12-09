@@ -30,6 +30,7 @@
 #define STATE_PATH      BASE_DIR "/state.json"
 #define LAST_ID_PATH    BASE_DIR "/last_notified.id"
 #define TRIG_PATH       BASE_DIR "/reload.trig"
+#define LEGACY_CFG_PATH "/mnt/data/tsc/postnl.userSettings.json"
 #define TOONUI_CFG_PATH "/mnt/data/toonui.cfg"
 
 #define TMP_DIR         "/tmp/postnl"
@@ -115,6 +116,55 @@ static void read_config(void) {
     fclose(f);
     struct stat st;
     if (stat(CONF_PATH, &st) == 0) g_conf_mtime = st.st_mtime;
+}
+
+static void extract_jstr(const char *start, const char *end, const char *key,
+                         char *out, size_t cap);
+
+static int extract_jint(const char *start, const char *end, const char *key, int def) {
+    char pat[64];
+    snprintf(pat, sizeof(pat), "\"%s\":", key);
+    const char *p = strstr(start, pat);
+    if (!p || p >= end) return def;
+    p += strlen(pat);
+    while (p < end && (*p == ' ' || *p == '"')) p++;
+    return isdigit((unsigned char)*p) ? atoi(p) : def;
+}
+
+static int import_legacy_settings(const char *src_path, const char *dst_conf) {
+    FILE *f = fopen(src_path, "r");
+    if (!f) return -1;
+    char buf[2048];
+    size_t n = fread(buf, 1, sizeof(buf) - 1, f);
+    buf[n] = '\0';
+    fclose(f);
+    if (n == 0) return -1;
+
+    const char *end = buf + n;
+    char user[128] = "", pass[128] = "", cname_str[16] = "";
+    extract_jstr(buf, end, "Userid", user, sizeof(user));
+    extract_jstr(buf, end, "Password", pass, sizeof(pass));
+    if (!user[0] || !pass[0]) return -1;
+
+    int iv = extract_jint(buf, end, "UpdateFrequencyInMinutes", g_interval_min);
+    if (iv < 20) iv = 20;
+    if (iv > 1440) iv = 1440;
+
+    int hm = extract_jint(buf, end, "ShowHistoryInMonths", g_history_months);
+    if (hm < 1) hm = 1;
+    if (hm > 24) hm = 24;
+
+    int cn = g_custom_name;
+    extract_jstr(buf, end, "UseCustomParcelName", cname_str, sizeof(cname_str));
+    if (cname_str[0]) cn = (strcmp(cname_str, "Yes") == 0 || strcmp(cname_str, "1") == 0) ? 1 : 0;
+
+    FILE *out = fopen(dst_conf, "w");
+    if (!out) return -1;
+    fprintf(out, "username=%s\npassword=%s\ninterval=%d\nhistory_months=%d\ncustom_name=%d\nnotify=%d\n",
+            user, pass, iv, hm, cn, g_notify);
+    fclose(out);
+    fprintf(stderr, "[postnl] imported credentials for '%s' from %s\n", user, src_path);
+    return 0;
 }
 
 static int post_to_freetoon(const char *title, const char *val,
@@ -591,7 +641,17 @@ static int run_bench(void) {
     assert(stat(tmp_state, &st) == 0 && st.st_size > 50);
     unlink(tmp_state);
 
-    printf("[bench] PostNL JSON parser and state writer OK\n");
+    const char *tmp_leg = "/tmp/postnl_bench_legacy.json";
+    const char *tmp_cfg = "/tmp/postnl_bench.conf";
+    FILE *lf = fopen(tmp_leg, "w");
+    assert(lf != NULL);
+    fprintf(lf, "{\"Userid\":\"test@example.com\",\"Password\":\"secret123\",\"UpdateFrequencyInMinutes\":60,\"ShowHistoryInMonths\":2,\"UseCustomParcelName\":\"No\"}");
+    fclose(lf);
+    assert(import_legacy_settings(tmp_leg, tmp_cfg) == 0);
+    unlink(tmp_leg);
+    unlink(tmp_cfg);
+
+    printf("[bench] PostNL JSON parser, state writer, and legacy import OK\n");
     return 0;
 }
 
@@ -606,6 +666,9 @@ int main(int argc, char **argv) {
     mkdir(TMP_DIR, 0755);
 
     read_config();
+    if ((!g_user[0] || !g_pass[0]) && import_legacy_settings(LEGACY_CFG_PATH, CONF_PATH) == 0) {
+        read_config();
+    }
     snprintf(g_prev_user, sizeof(g_prev_user), "%s", g_user);
     snprintf(g_prev_pass, sizeof(g_prev_pass), "%s", g_pass);
 

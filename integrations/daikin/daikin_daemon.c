@@ -30,6 +30,7 @@
 #define STATE_PATH      BASE_DIR "/state.json"
 #define CMD_TRIG_PATH   BASE_DIR "/cmd.trig"
 #define RELOAD_TRIG     BASE_DIR "/reload.trig"
+#define LEGACY_CFG_PATH "/mnt/data/tsc/daikin.userSettings.json"
 
 #define MAX_UNITS       4
 #define DEFAULT_POLL_S  15
@@ -117,6 +118,99 @@ static void read_config(void) {
     fclose(f);
     struct stat st;
     if (stat(CONF_PATH, &st) == 0) g_conf_mtime = st.st_mtime;
+}
+
+static int parse_json_str_array(const char *json, const char *key,
+                                char out[][64], int max_items) {
+    char pat[48];
+    snprintf(pat, sizeof(pat), "\"%s\"", key);
+    const char *p = strstr(json, pat);
+    if (!p) return 0;
+    p = strchr(p, '[');
+    if (!p) return 0;
+    p++;
+
+    int count = 0;
+    while (*p && *p != ']' && count < max_items) {
+        while (*p && *p != '"' && *p != ']') p++;
+        if (*p != '"') break;
+        p++;
+        size_t o = 0;
+        while (*p && *p != '"' && o + 1 < 64) {
+            if (*p == '\\' && p[1]) p++;
+            out[count][o++] = *p++;
+        }
+        out[count][o] = '\0';
+        if (*p == '"') p++;
+        count++;
+    }
+    return count;
+}
+
+static int import_legacy_settings(const char *src_path, const char *dst_conf) {
+    FILE *f = fopen(src_path, "r");
+    if (!f) return -1;
+    char buf[4096];
+    size_t n = fread(buf, 1, sizeof(buf) - 1, f);
+    buf[n] = '\0';
+    fclose(f);
+    if (n == 0) return -1;
+
+    char names[MAX_UNITS][64] = {{0}};
+    char ips[MAX_UNITS][64]   = {{0}};
+    char ports[MAX_UNITS][64] = {{0}};
+
+    int n_names = parse_json_str_array(buf, "daikinNames", names, MAX_UNITS);
+    int n_ips   = parse_json_str_array(buf, "daikinIPs", ips, MAX_UNITS);
+    int n_ports = parse_json_str_array(buf, "daikinPorts", ports, MAX_UNITS);
+    (void)n_names; (void)n_ports;
+
+    int any_ip = 0;
+    for (int i = 0; i < n_ips; i++) {
+        char safe[64];
+        sanitize_host(ips[i], safe, sizeof(safe));
+        if (safe[0]) { any_ip = 1; break; }
+    }
+    if (!any_ip) return -1;
+
+    int iv = g_poll_s;
+    const char *ip_ptr = strstr(buf, "\"interval\":");
+    if (ip_ptr) {
+        ip_ptr += 11;
+        while (*ip_ptr == ' ' || *ip_ptr == '"') ip_ptr++;
+        if (isdigit((unsigned char)*ip_ptr)) {
+            int v = atoi(ip_ptr);
+            if (v >= 5 && v <= 300) iv = v;
+        }
+    }
+
+    FILE *out = fopen(dst_conf, "w");
+    if (!out) return -1;
+    fprintf(out, "active=0\ninterval=%d\n", iv);
+    for (int i = 0; i < MAX_UNITS; i++) {
+        char safe_ip[64];
+        sanitize_host(ips[i], safe_ip, sizeof(safe_ip));
+        char host[64] = "";
+        if (safe_ip[0]) {
+            if (ports[i][0] && strcmp(ports[i], "80") != 0 && isdigit((unsigned char)ports[i][0])) {
+                snprintf(host, sizeof(host), "%s:%d", safe_ip, atoi(ports[i]));
+            } else {
+                snprintf(host, sizeof(host), "%s", safe_ip);
+            }
+        }
+        const char *nm = names[i][0] ? names[i] : g_units[i].name;
+        /* Strip '|' from unit name since '|' is the conf field separator */
+        char clean_nm[48];
+        size_t o = 0;
+        for (size_t k = 0; nm[k] && o + 1 < sizeof(clean_nm); k++) {
+            if (nm[k] != '|') clean_nm[o++] = nm[k];
+        }
+        clean_nm[o] = '\0';
+        fprintf(out, "unit%d=%s|%s\n", i, clean_nm, host);
+    }
+    fclose(out);
+    fprintf(stderr, "[daikin] imported units from %s\n", src_path);
+    return 0;
 }
 
 static int kv_get(const char *resp, const char *key, char *out, size_t cap) {
@@ -359,7 +453,20 @@ static int run_bench(void) {
     assert(write_state_file(tmp_state, time(NULL)) == 0);
     unlink(tmp_state);
 
-    printf("[bench] Daikin control/sensor parser and state writer OK\n");
+    const char *tmp_leg = "/tmp/daikin_bench_legacy.json";
+    const char *tmp_cfg = "/tmp/daikin_bench.conf";
+    FILE *lf = fopen(tmp_leg, "w");
+    assert(lf != NULL);
+    fprintf(lf, "{\"interval\":20,\"daikinCount\":4,"
+                "\"daikinNames\":[\"Woonkamer\",\"Slaapkamer\",\"Daikin 3\",\"Daikin 4\"],"
+                "\"daikinIPs\":[\"192.168.1.50\",\"192.168.1.51\",\"\",\"\"],"
+                "\"daikinPorts\":[\"80\",\"8080\",\"80\",\"80\"]}");
+    fclose(lf);
+    assert(import_legacy_settings(tmp_leg, tmp_cfg) == 0);
+    unlink(tmp_leg);
+    unlink(tmp_cfg);
+
+    printf("[bench] Daikin control/sensor parser, state writer, and legacy import OK\n");
     return 0;
 }
 
@@ -373,6 +480,11 @@ int main(int argc, char **argv) {
     mkdir(BASE_DIR, 0755);
     init_defaults();
     read_config();
+    if (!g_units[0].ip[0] && !g_units[1].ip[0] && !g_units[2].ip[0] && !g_units[3].ip[0]) {
+        if (import_legacy_settings(LEGACY_CFG_PATH, CONF_PATH) == 0) {
+            read_config();
+        }
+    }
     fprintf(stderr, "[daikin] starting (active=%d interval=%ds)\n", g_active_unit, g_poll_s);
 
     time_t last_poll = 0;
