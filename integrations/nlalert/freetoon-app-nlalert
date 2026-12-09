@@ -9,3 +9,4 @@ case "$ARCH" in
         exec "$DIR/freetoon-app-nlalert.toon2" "$@"
         ;;
 esac
+
