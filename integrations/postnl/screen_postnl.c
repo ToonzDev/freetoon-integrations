@@ -26,6 +26,8 @@ FT_PLUGIN_DECLARE_ABI(
 
 static char s_user[128] = "";
 static char s_pass[128] = "";
+static char s_dhl_user[128] = "";
+static char s_dhl_pass[128] = "";
 static int  s_interval = 120;
 static int  s_months = 1;
 static int  s_custom_name = 1;
@@ -47,6 +49,8 @@ static long s_last_mtime = 0;
 static lv_obj_t * s_cfg_modal = NULL;
 static lv_obj_t * s_ta_user = NULL;
 static lv_obj_t * s_ta_pass = NULL;
+static lv_obj_t * s_ta_dhl_user = NULL;
+static lv_obj_t * s_ta_dhl_pass = NULL;
 static lv_obj_t * s_ta_interval = NULL;
 static lv_obj_t * s_ta_months = NULL;
 static lv_obj_t * s_btn_cname = NULL;
@@ -65,6 +69,8 @@ static void read_config(void) {
         while (len > 0 && (line[len - 1] == '\n' || line[len - 1] == '\r')) line[--len] = '\0';
         if (strncmp(line, "username=", 9) == 0) snprintf(s_user, sizeof(s_user), "%s", line + 9);
         else if (strncmp(line, "password=", 9) == 0) snprintf(s_pass, sizeof(s_pass), "%s", line + 9);
+        else if (strncmp(line, "dhl_username=", 13) == 0) snprintf(s_dhl_user, sizeof(s_dhl_user), "%s", line + 13);
+        else if (strncmp(line, "dhl_password=", 13) == 0) snprintf(s_dhl_pass, sizeof(s_dhl_pass), "%s", line + 13);
         else if (strncmp(line, "interval=", 9) == 0) {
             int v = atoi(line + 9);
             if (v < 20) v = 20;
@@ -88,8 +94,8 @@ static void save_config_and_trigger(void) {
     mkdir(BASE_DIR, 0755);
     FILE *f = fopen(CONF_PATH, "w");
     if (f) {
-        fprintf(f, "username=%s\npassword=%s\ninterval=%d\nhistory_months=%d\ncustom_name=%d\nnotify=%d\n",
-                s_user, s_pass, s_interval, s_months, s_custom_name, s_notify);
+        fprintf(f, "username=%s\npassword=%s\ndhl_username=%s\ndhl_password=%s\ninterval=%d\nhistory_months=%d\ncustom_name=%d\nnotify=%d\n",
+                s_user, s_pass, s_dhl_user, s_dhl_pass, s_interval, s_months, s_custom_name, s_notify);
         fclose(f);
     }
     FILE *t = fopen(TRIG_PATH, "w");
@@ -167,8 +173,15 @@ static void on_cfg_save(lv_event_t *e) {
     if (s_ta_user) snprintf(s_user, sizeof(s_user), "%s", lv_textarea_get_text(s_ta_user));
     if (s_ta_pass) {
         const char *pw = lv_textarea_get_text(s_ta_pass);
-        if (pw && pw[0] && strcmp(pw, "********") != 0) {
+        if (pw && strcmp(pw, "********") != 0) {
             snprintf(s_pass, sizeof(s_pass), "%s", pw);
+        }
+    }
+    if (s_ta_dhl_user) snprintf(s_dhl_user, sizeof(s_dhl_user), "%s", lv_textarea_get_text(s_ta_dhl_user));
+    if (s_ta_dhl_pass) {
+        const char *pw = lv_textarea_get_text(s_ta_dhl_pass);
+        if (pw && strcmp(pw, "********") != 0) {
+            snprintf(s_dhl_pass, sizeof(s_dhl_pass), "%s", pw);
         }
     }
     if (s_ta_interval) {
@@ -224,24 +237,24 @@ static void on_cfg_open(lv_event_t *e) {
     lv_label_set_text(lc, "Annuleer");
     lv_obj_center(lc);
 
-    /* Row 1: Email & Password */
-    int y1 = SY(58);
+    /* Row 1: PostNL Email & Password */
+    int y1 = SY(50);
     lv_obj_t *lu = lv_label_create(s_cfg_modal);
-    lv_label_set_text(lu, "E-mailadres:");
-    lv_obj_set_style_text_font(lu, SF(15), 0);
+    lv_label_set_text(lu, "PostNL E-mail:");
+    lv_obj_set_style_text_font(lu, SF(14), 0);
     lv_obj_set_style_text_color(lu, lv_color_hex(THEME_TEXT_DIM), 0);
     lv_obj_set_pos(lu, SX(16), y1);
 
     s_ta_user = lv_textarea_create(s_cfg_modal);
     lv_textarea_set_one_line(s_ta_user, true);
     lv_textarea_set_text(s_ta_user, s_user);
-    lv_obj_set_size(s_ta_user, SX(480), SY(42));
-    lv_obj_set_pos(s_ta_user, SX(16), y1 + SY(24));
+    lv_obj_set_size(s_ta_user, SX(480), SY(38));
+    lv_obj_set_pos(s_ta_user, SX(16), y1 + SY(20));
     lv_obj_add_event_cb(s_ta_user, on_ta_focus, LV_EVENT_FOCUSED, NULL);
 
     lv_obj_t *lp = lv_label_create(s_cfg_modal);
-    lv_label_set_text(lp, "Wachtwoord:");
-    lv_obj_set_style_text_font(lp, SF(15), 0);
+    lv_label_set_text(lp, "PostNL Wachtwoord:");
+    lv_obj_set_style_text_font(lp, SF(14), 0);
     lv_obj_set_style_text_color(lp, lv_color_hex(THEME_TEXT_DIM), 0);
     lv_obj_set_pos(lp, SX(516), y1);
 
@@ -249,15 +262,44 @@ static void on_cfg_open(lv_event_t *e) {
     lv_textarea_set_one_line(s_ta_pass, true);
     lv_textarea_set_password_mode(s_ta_pass, true);
     lv_textarea_set_text(s_ta_pass, s_pass[0] ? "********" : "");
-    lv_obj_set_size(s_ta_pass, SX(480), SY(42));
-    lv_obj_set_pos(s_ta_pass, SX(516), y1 + SY(24));
+    lv_obj_set_size(s_ta_pass, SX(480), SY(38));
+    lv_obj_set_pos(s_ta_pass, SX(516), y1 + SY(20));
     lv_obj_add_event_cb(s_ta_pass, on_ta_focus, LV_EVENT_FOCUSED, NULL);
 
-    /* Row 2: Interval, History months, Custom name toggle */
-    int y2 = SY(134);
+    /* Row 2: DHL Email & Password */
+    int yd = SY(114);
+    lv_obj_t *ldu = lv_label_create(s_cfg_modal);
+    lv_label_set_text(ldu, "DHL E-mail (optioneel):");
+    lv_obj_set_style_text_font(ldu, SF(14), 0);
+    lv_obj_set_style_text_color(ldu, lv_color_hex(THEME_TEXT_DIM), 0);
+    lv_obj_set_pos(ldu, SX(16), yd);
+
+    s_ta_dhl_user = lv_textarea_create(s_cfg_modal);
+    lv_textarea_set_one_line(s_ta_dhl_user, true);
+    lv_textarea_set_text(s_ta_dhl_user, s_dhl_user);
+    lv_obj_set_size(s_ta_dhl_user, SX(480), SY(38));
+    lv_obj_set_pos(s_ta_dhl_user, SX(16), yd + SY(20));
+    lv_obj_add_event_cb(s_ta_dhl_user, on_ta_focus, LV_EVENT_FOCUSED, NULL);
+
+    lv_obj_t *ldp = lv_label_create(s_cfg_modal);
+    lv_label_set_text(ldp, "DHL Wachtwoord:");
+    lv_obj_set_style_text_font(ldp, SF(14), 0);
+    lv_obj_set_style_text_color(ldp, lv_color_hex(THEME_TEXT_DIM), 0);
+    lv_obj_set_pos(ldp, SX(516), yd);
+
+    s_ta_dhl_pass = lv_textarea_create(s_cfg_modal);
+    lv_textarea_set_one_line(s_ta_dhl_pass, true);
+    lv_textarea_set_password_mode(s_ta_dhl_pass, true);
+    lv_textarea_set_text(s_ta_dhl_pass, s_dhl_pass[0] ? "********" : "");
+    lv_obj_set_size(s_ta_dhl_pass, SX(480), SY(38));
+    lv_obj_set_pos(s_ta_dhl_pass, SX(516), yd + SY(20));
+    lv_obj_add_event_cb(s_ta_dhl_pass, on_ta_focus, LV_EVENT_FOCUSED, NULL);
+
+    /* Row 3: Interval, History months, Custom name toggle */
+    int y2 = SY(180);
     lv_obj_t *li = lv_label_create(s_cfg_modal);
     lv_label_set_text(li, "Interval (min):");
-    lv_obj_set_style_text_font(li, SF(15), 0);
+    lv_obj_set_style_text_font(li, SF(14), 0);
     lv_obj_set_style_text_color(li, lv_color_hex(THEME_TEXT_DIM), 0);
     lv_obj_set_pos(li, SX(16), y2);
 
@@ -267,13 +309,13 @@ static void on_cfg_open(lv_event_t *e) {
     lv_textarea_set_one_line(s_ta_interval, true);
     lv_textarea_set_max_length(s_ta_interval, 4);
     lv_textarea_set_text(s_ta_interval, ibuf);
-    lv_obj_set_size(s_ta_interval, SX(150), SY(42));
-    lv_obj_set_pos(s_ta_interval, SX(16), y2 + SY(24));
+    lv_obj_set_size(s_ta_interval, SX(150), SY(38));
+    lv_obj_set_pos(s_ta_interval, SX(16), y2 + SY(20));
     lv_obj_add_event_cb(s_ta_interval, on_ta_focus, LV_EVENT_FOCUSED, NULL);
 
     lv_obj_t *lm = lv_label_create(s_cfg_modal);
     lv_label_set_text(lm, "Historie (mnd):");
-    lv_obj_set_style_text_font(lm, SF(15), 0);
+    lv_obj_set_style_text_font(lm, SF(14), 0);
     lv_obj_set_style_text_color(lm, lv_color_hex(THEME_TEXT_DIM), 0);
     lv_obj_set_pos(lm, SX(190), y2);
 
@@ -283,14 +325,14 @@ static void on_cfg_open(lv_event_t *e) {
     lv_textarea_set_one_line(s_ta_months, true);
     lv_textarea_set_max_length(s_ta_months, 2);
     lv_textarea_set_text(s_ta_months, mbuf);
-    lv_obj_set_size(s_ta_months, SX(150), SY(42));
-    lv_obj_set_pos(s_ta_months, SX(190), y2 + SY(24));
+    lv_obj_set_size(s_ta_months, SX(150), SY(38));
+    lv_obj_set_pos(s_ta_months, SX(190), y2 + SY(20));
     lv_obj_add_event_cb(s_ta_months, on_ta_focus, LV_EVENT_FOCUSED, NULL);
 
     s_cfg_cname = s_custom_name;
     s_btn_cname = lv_btn_create(s_cfg_modal);
-    lv_obj_set_size(s_btn_cname, SX(220), SY(42));
-    lv_obj_set_pos(s_btn_cname, SX(370), y2 + SY(24));
+    lv_obj_set_size(s_btn_cname, SX(220), SY(38));
+    lv_obj_set_pos(s_btn_cname, SX(370), y2 + SY(20));
     lv_obj_set_style_bg_color(s_btn_cname,
         lv_color_hex(s_cfg_cname ? 0x16a34a : THEME_BTN_BG), 0);
     lv_obj_add_event_cb(s_btn_cname, on_cfg_cname_click, LV_EVENT_CLICKED, NULL);
@@ -299,7 +341,7 @@ static void on_cfg_open(lv_event_t *e) {
     lv_obj_center(s_lbl_cname);
 
     s_kb = lv_keyboard_create(s_cfg_modal);
-    lv_obj_set_size(s_kb, LV_PCT(100), SY(220));
+    lv_obj_set_size(s_kb, LV_PCT(100), SY(210));
     lv_obj_align(s_kb, LV_ALIGN_BOTTOM_MID, 0, 0);
     lv_keyboard_set_textarea(s_kb, s_ta_user);
 }
@@ -453,8 +495,8 @@ static void load_state_and_refresh(void) {
     int configured = json_get_int(buf, "configured", 0);
     int err = json_get_int(buf, "error", 0);
     if (!configured) {
-        if (!s_user[0] || !s_pass[0]) read_config();
-        if (s_user[0] && s_pass[0]) {
+        if ((!s_user[0] || !s_pass[0]) && (!s_dhl_user[0] || !s_dhl_pass[0])) read_config();
+        if ((s_user[0] && s_pass[0]) || (s_dhl_user[0] && s_dhl_pass[0])) {
             add_message_card(0xf97316, "PostNL gegevens worden opgehaald...",
                              "Een moment geduld a.u.b.");
         } else {
@@ -490,7 +532,8 @@ static void load_state_and_refresh(void) {
             const char *o1 = strchr(o0, '}');
             if (!o1 || o1 >= arr_end) break;
 
-            char barcode[64], title[128], status[32], date[16], tfrom[8], tto[8], pickup[128];
+            char carrier[16], barcode[64], title[128], status[32], date[16], tfrom[8], tto[8], pickup[128];
+            json_get_str(o0, o1, "carrier", carrier, sizeof(carrier));
             json_get_str(o0, o1, "barcode", barcode, sizeof(barcode));
             json_get_str(o0, o1, "title", title, sizeof(title));
             json_get_str(o0, o1, "status", status, sizeof(status));
@@ -507,8 +550,9 @@ static void load_state_and_refresh(void) {
                 const char *verb = (strcmp(status, "Delivered") == 0) ? "Ontvangen van" :
                                    (strcmp(status, "ReturnToSender") == 0) ? "Retour afzender" :
                                    (strcmp(status, "InTransit") == 0) ? "Onderweg van" : "Te ontvangen van";
-                if (town[0]) snprintf(headline, sizeof(headline), "%s %s (%s)", verb, sender, town);
-                else snprintf(headline, sizeof(headline), "%s %s", verb, sender);
+                const char *ctag = carrier[0] ? carrier : "PostNL";
+                if (town[0]) snprintf(headline, sizeof(headline), "[%s] %s %s (%s)", ctag, verb, sender, town);
+                else snprintf(headline, sizeof(headline), "[%s] %s %s", ctag, verb, sender);
             } else {
                 char dest[192];
                 json_get_str(o0, o1, "dest", dest, sizeof(dest));
@@ -600,7 +644,7 @@ lv_obj_t * screen_create(void) {
     lv_obj_center(lr);
 
     lv_obj_t *title = lv_label_create(s_modal);
-    lv_label_set_text(title, "PostNL Pakketten");
+    lv_label_set_text(title, "PostNL & DHL");
     lv_obj_set_style_text_font(title, SF(22), 0);
     lv_obj_set_style_text_color(title, lv_color_hex(THEME_TEXT_HI), 0);
     lv_obj_set_pos(title, SX(16), SY(12));

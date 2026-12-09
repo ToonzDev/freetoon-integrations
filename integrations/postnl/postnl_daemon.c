@@ -35,6 +35,7 @@
 
 #define TMP_DIR         "/tmp/postnl"
 #define INBOX_PATH      TMP_DIR "/POSTNL-Inbox.json"
+#define DHL_PATH        TMP_DIR "/DHL-Parcels.json"
 #define LASTUPDATE_PATH TMP_DIR "/lastupdate.log"
 #define REFRESH_PATH    TMP_DIR "/postnl-refreshtoken"
 
@@ -42,6 +43,7 @@
 #define MAX_ITEMS       40
 
 typedef struct {
+    char carrier[16];
     char barcode[64];
     char stype[32];
     char title[128];
@@ -61,6 +63,8 @@ typedef struct {
 static volatile int g_running = 1;
 static char g_user[128] = "";
 static char g_pass[128] = "";
+static char g_dhl_user[128] = "";
+static char g_dhl_pass[128] = "";
 static int  g_interval_min = 120;
 static int  g_history_months = 1;
 static int  g_custom_name = 1;
@@ -97,6 +101,10 @@ static void read_config(void) {
             snprintf(g_user, sizeof(g_user), "%s", line + 9);
         } else if (strncmp(line, "password=", 9) == 0) {
             snprintf(g_pass, sizeof(g_pass), "%s", line + 9);
+        } else if (strncmp(line, "dhl_username=", 13) == 0) {
+            snprintf(g_dhl_user, sizeof(g_dhl_user), "%s", line + 13);
+        } else if (strncmp(line, "dhl_password=", 13) == 0) {
+            snprintf(g_dhl_pass, sizeof(g_dhl_pass), "%s", line + 13);
         } else if (strncmp(line, "interval=", 9) == 0) {
             int v = atoi(line + 9);
             if (v < 20) v = 20;
@@ -342,6 +350,7 @@ static int parse_array(const char *json, const char *arr_key,
 
         postnl_item_t *it = &items[count];
         memset(it, 0, sizeof(*it));
+        snprintf(it->carrier, sizeof(it->carrier), "PostNL");
         extract_jstr(p, end, "barcode", it->barcode, sizeof(it->barcode));
         extract_jstr(p, end, "shipmentType", it->stype, sizeof(it->stype));
         extract_sub_jstr(p, end, "trackedShipment", "title", it->title, sizeof(it->title));
@@ -356,6 +365,82 @@ static int parse_array(const char *json, const char *arr_key,
         extract_sub_jstr(p, end, "originalReceiver", "street", it->rcpt_street, sizeof(it->rcpt_street));
         extract_sub_jstr(p, end, "originalReceiver", "houseNumber", it->rcpt_house, sizeof(it->rcpt_house));
         extract_sub_jstr(p, end, "originalReceiver", "town", it->rcpt_town, sizeof(it->rcpt_town));
+
+        if (it->barcode[0]) count++;
+        p = end + 1;
+    }
+    return count;
+}
+
+static int parse_dhl_parcels(const char *json, postnl_item_t *items, int max_items) {
+    const char *p = strstr(json, "\"parcels\":[");
+    if (!p) return 0;
+    p = strchr(p, '[');
+    if (!p) return 0;
+    p++;
+
+    int count = 0;
+    while (*p && *p != ']' && count < max_items) {
+        while (*p && (*p == ' ' || *p == ',' || *p == '\n' || *p == '\r' || *p == '\t')) p++;
+        if (*p != '{') break;
+        const char *end = find_obj_end(p);
+        if (!end) break;
+
+        postnl_item_t *it = &items[count];
+        memset(it, 0, sizeof(*it));
+        snprintf(it->carrier, sizeof(it->carrier), "DHL");
+        snprintf(it->stype, sizeof(it->stype), "Parcel");
+        extract_jstr(p, end, "barcode", it->barcode, sizeof(it->barcode));
+
+        char dhl_status[48] = "", dhl_cat[48] = "";
+        extract_jstr(p, end, "status", dhl_status, sizeof(dhl_status));
+        extract_jstr(p, end, "category", dhl_cat, sizeof(dhl_cat));
+
+        /* sender.name and sender.address.city */
+        const char *sb = strstr(p, "\"sender\":{");
+        if (sb && sb < end) {
+            const char *sbrace = strchr(sb, '{');
+            const char *send = sbrace ? find_obj_end(sbrace) : NULL;
+            if (send && send <= end) {
+                extract_jstr(sbrace, send, "name", it->sender_company, sizeof(it->sender_company));
+                extract_sub_jstr(sbrace, send, "address", "city", it->sender_town, sizeof(it->sender_town));
+            }
+        }
+
+        /* destination: service point name if SERVICEPOINT */
+        char loctype[32] = "";
+        extract_sub_jstr(p, end, "destination", "locationType", loctype, sizeof(loctype));
+        if (strcmp(loctype, "SERVICEPOINT") == 0) {
+            extract_sub_jstr(p, end, "destination", "name", it->pickup, sizeof(it->pickup));
+        }
+
+        /* receivingTimeIndication: moment or start/end, fallback createdAt */
+        char moment[32] = "", rstart[32] = "", rend[32] = "", created[32] = "";
+        extract_sub_jstr(p, end, "receivingTimeIndication", "moment", moment, sizeof(moment));
+        extract_sub_jstr(p, end, "receivingTimeIndication", "start", rstart, sizeof(rstart));
+        extract_sub_jstr(p, end, "receivingTimeIndication", "end", rend, sizeof(rend));
+        extract_jstr(p, end, "createdAt", created, sizeof(created));
+
+        const char *ret_ptr = strstr(p, "\"isReturnedToShipper\":true");
+        int is_ret = (ret_ptr && ret_ptr < end) ? 1 : 0;
+
+        if (strcmp(dhl_status, "DELIVERED") == 0 || strcmp(dhl_cat, "DELIVERED") == 0) {
+            snprintf(it->status, sizeof(it->status), "Delivered");
+            snprintf(it->deldate, sizeof(it->deldate), "%s", moment[0] ? moment : created);
+        } else if (is_ret) {
+            snprintf(it->status, sizeof(it->status), "ReturnToSender");
+        } else if (rstart[0]) {
+            snprintf(it->status, sizeof(it->status), "Open");
+            snprintf(it->tf_from, sizeof(it->tf_from), "%s", rstart);
+            snprintf(it->tf_to, sizeof(it->tf_to), "%s", rend);
+        } else if (moment[0]) {
+            snprintf(it->status, sizeof(it->status), "Open");
+            snprintf(it->tf_from, sizeof(it->tf_from), "%s", moment);
+        } else if (strcmp(dhl_cat, "DATA_RECEIVED") == 0 || strcmp(dhl_status, "PRE_ALERTED") == 0) {
+            snprintf(it->status, sizeof(it->status), "Open");
+        } else {
+            snprintf(it->status, sizeof(it->status), "InTransit");
+        }
 
         if (it->barcode[0]) count++;
         p = end + 1;
@@ -434,10 +519,12 @@ static void write_state_file(const char *path, int configured, int err,
         json_escape(it->status, est, sizeof(est));
         json_escape(it->pickup, epk, sizeof(epk));
 
-        fprintf(f, "%s{\"barcode\":\"%s\",\"title\":\"%s\",\"sender\":\"%s\","
+        fprintf(f, "%s{\"carrier\":\"%s\",\"barcode\":\"%s\",\"title\":\"%s\",\"sender\":\"%s\","
                    "\"town\":\"%s\",\"status\":\"%s\",\"date\":\"%s\","
                    "\"from\":\"%s\",\"to\":\"%s\",\"pickup\":\"%s\"}",
-                first ? "" : ",", eb, et, es, etown, est, dstr, tfrom, tto, epk);
+                first ? "" : ",",
+                it->carrier[0] ? it->carrier : "PostNL",
+                eb, et, es, etown, est, dstr, tfrom, tto, epk);
         first = 0;
     }
 
@@ -481,7 +568,7 @@ static void write_state_file(const char *path, int configured, int err,
     if (fclose(f) == 0) rename(tmp, path);
 }
 
-static void get_script_path(char *out, size_t cap) {
+static void get_script_path(const char *name, char *out, size_t cap) {
     char exe[512];
     ssize_t n = readlink("/proc/self/exe", exe, sizeof(exe) - 1);
     if (n > 0) {
@@ -489,16 +576,19 @@ static void get_script_path(char *out, size_t cap) {
         char *slash = strrchr(exe, '/');
         if (slash) {
             *slash = '\0';
-            snprintf(out, cap, "%s/postnl.sh", exe);
+            snprintf(out, cap, "%s/%s", exe, name);
             if (access(out, F_OK) == 0) return;
         }
     }
-    snprintf(out, cap, "%s/postnl.sh", BASE_DIR);
+    snprintf(out, cap, "%s/%s", BASE_DIR, name);
 }
 
-static int run_postnl_script(int force_login) {
+static int run_fetcher_script(const char *script_name,
+                              const char *env_u, const char *uval,
+                              const char *env_p, const char *pval,
+                              int force_login) {
     char script[512];
-    get_script_path(script, sizeof(script));
+    get_script_path(script_name, script, sizeof(script));
     if (access(script, F_OK) != 0) {
         fprintf(stderr, "[postnl] script not found: %s\n", script);
         return -1;
@@ -507,8 +597,8 @@ static int run_postnl_script(int force_login) {
     pid_t pid = fork();
     if (pid < 0) return -1;
     if (pid == 0) {
-        setenv("POSTNL_USER", g_user, 1);
-        setenv("POSTNL_PASS", g_pass, 1);
+        setenv(env_u, uval, 1);
+        setenv(env_p, pval, 1);
         if (force_login) {
             char *argv[] = { "/bin/sh", script, "-d", TMP_DIR, "-f", NULL };
             execv("/bin/sh", argv);
@@ -525,7 +615,7 @@ static int run_postnl_script(int force_login) {
     return -1;
 }
 
-static void process_inbox(int script_rc) {
+static void process_inbox(int postnl_rc, int dhl_rc) {
     char lastupd[32] = "";
     FILE *lf = fopen(LASTUPDATE_PATH, "r");
     if (lf) {
@@ -536,27 +626,60 @@ static void process_inbox(int script_rc) {
         }
         fclose(lf);
     }
+    if (!lastupd[0]) {
+        time_t now = time(NULL);
+        struct tm tm_now;
+        localtime_r(&now, &tm_now);
+        snprintf(lastupd, sizeof(lastupd), "%04d-%02d-%02d %02d:%02d",
+                 tm_now.tm_year + 1900, tm_now.tm_mon + 1, tm_now.tm_mday,
+                 tm_now.tm_hour, tm_now.tm_min);
+    }
 
-    FILE *f = fopen(INBOX_PATH, "r");
-    if (!f) {
+    postnl_item_t recv_items[MAX_ITEMS];
+    postnl_item_t send_items[MAX_ITEMS];
+    int n_recv = 0, n_send = 0;
+    int have_postnl = (g_user[0] && g_pass[0]);
+    int have_dhl    = (g_dhl_user[0] && g_dhl_pass[0]);
+    int ok_any = 0;
+
+    if (have_postnl) {
+        FILE *f = fopen(INBOX_PATH, "r");
+        if (f) {
+            char *buf = malloc(MAX_JSON_BUF);
+            if (buf) {
+                size_t n = fread(buf, 1, MAX_JSON_BUF - 1, f);
+                buf[n] = '\0';
+                n_recv += parse_array(buf, "receiver", recv_items + n_recv, MAX_ITEMS - n_recv);
+                n_send += parse_array(buf, "sender", send_items + n_send, MAX_ITEMS - n_send);
+                free(buf);
+                if (postnl_rc == 0) ok_any = 1;
+            }
+            fclose(f);
+        }
+    }
+
+    if (have_dhl) {
+        FILE *df = fopen(DHL_PATH, "r");
+        if (df) {
+            char *buf = malloc(MAX_JSON_BUF);
+            if (buf) {
+                size_t n = fread(buf, 1, MAX_JSON_BUF - 1, df);
+                buf[n] = '\0';
+                n_recv += parse_dhl_parcels(buf, recv_items + n_recv, MAX_ITEMS - n_recv);
+                free(buf);
+                if (dhl_rc == 0) ok_any = 1;
+            }
+            fclose(df);
+        }
+    }
+
+    if (!ok_any && n_recv == 0 && n_send == 0) {
         write_state_file(STATE_PATH, 1, 1, lastupd, NULL, 0, NULL, 0);
         post_to_freetoon("PostNL", "Fout", "Inloggen mislukt", "");
         return;
     }
 
-    char *buf = malloc(MAX_JSON_BUF);
-    if (!buf) { fclose(f); return; }
-    size_t n = fread(buf, 1, MAX_JSON_BUF - 1, f);
-    buf[n] = '\0';
-    fclose(f);
-
-    postnl_item_t recv_items[MAX_ITEMS];
-    postnl_item_t send_items[MAX_ITEMS];
-    int n_recv = parse_array(buf, "receiver", recv_items, MAX_ITEMS);
-    int n_send = parse_array(buf, "sender", send_items, MAX_ITEMS);
-    free(buf);
-
-    write_state_file(STATE_PATH, 1, script_rc != 0 ? 1 : 0, lastupd,
+    write_state_file(STATE_PATH, 1, 0, lastupd,
                      recv_items, n_recv, send_items, n_send);
 
     /* Find first active incoming parcel for the home tile */
@@ -587,35 +710,41 @@ static void process_inbox(int script_rc) {
         const char *label = (g_custom_name && next_p->title[0]) ? next_p->title :
                             (next_p->sender_company[0] ? next_p->sender_company : next_p->barcode);
         snprintf(sub, sizeof(sub), "%.44s", label);
-        post_to_freetoon("PostNL", val, sub, "");
+        const char *ctitle = next_p->carrier[0] ? next_p->carrier : "PostNL";
+        post_to_freetoon(ctitle, val, sub, "");
 
         char nid[128];
         snprintf(nid, sizeof(nid), "%s:%s", next_p->barcode, next_p->status);
         if (g_notify && strcmp(g_last_id, nid) != 0) {
             char msg[256];
-            snprintf(msg, sizeof(msg), "%s (%s)", sub, val);
+            snprintf(msg, sizeof(msg), "%s: %s (%s)", ctitle, sub, val);
             post_popup(nid, msg);
             snprintf(g_last_id, sizeof(g_last_id), "%s", nid);
             FILE *nf = fopen(LAST_ID_PATH, "w");
             if (nf) { fprintf(nf, "%s\n", g_last_id); fclose(nf); }
         }
     } else {
-        post_to_freetoon("PostNL", "Geen", "Geen pakketten verwacht", "");
+        post_to_freetoon(have_dhl && !have_postnl ? "DHL" : "PostNL",
+                         "Geen", "Geen pakketten verwacht", "");
     }
 }
 
 static void fetch_and_update(int force_login) {
-    if (!g_user[0] || !g_pass[0]) {
+    int have_postnl = (g_user[0] && g_pass[0]);
+    int have_dhl    = (g_dhl_user[0] && g_dhl_pass[0]);
+    if (!have_postnl && !have_dhl) {
         write_state_file(STATE_PATH, 0, 0, "", NULL, 0, NULL, 0);
         post_to_freetoon("PostNL", "Instellen", "Vul account in", "");
         return;
     }
-    if (access(INBOX_PATH, F_OK) != 0) {
+    if ((!have_postnl || access(INBOX_PATH, F_OK) != 0) &&
+        (!have_dhl || access(DHL_PATH, F_OK) != 0)) {
         write_state_file(STATE_PATH, 1, 0, "Bezig met ophalen...", NULL, 0, NULL, 0);
         post_to_freetoon("PostNL", "Laden...", "Gegevens ophalen", "");
     }
-    int rc = run_postnl_script(force_login);
-    process_inbox(rc);
+    int pnl_rc = have_postnl ? run_fetcher_script("postnl.sh", "POSTNL_USER", g_user, "POSTNL_PASS", g_pass, force_login) : 0;
+    int dhl_rc = have_dhl    ? run_fetcher_script("dhl.sh",    "DHL_USER", g_dhl_user, "DHL_PASS", g_dhl_pass, 0) : 0;
+    process_inbox(pnl_rc, dhl_rc);
 }
 
 static int run_bench(void) {
@@ -663,7 +792,22 @@ static int run_bench(void) {
     unlink(tmp_leg);
     unlink(tmp_cfg);
 
-    printf("[bench] PostNL JSON parser, state writer, and legacy import OK\n");
+    const char *dhl_sample =
+        "{\"parcels\":[{\"barcode\":\"3SDFC1678459753\",\"status\":\"DELIVERED\","
+        "\"category\":\"DELIVERED\",\"destination\":{\"locationType\":\"ADDRESS\",\"name\":null},"
+        "\"sender\":{\"name\":\"Daan Honing\",\"address\":{\"city\":\"Rotterdam\"}},"
+        "\"receivingTimeIndication\":{\"moment\":\"2026-12-08T13:02:05Z\"},"
+        "\"isReturnedToShipper\":false,\"createdAt\":\"2026-12-05T18:03:31Z\"}]}";
+    postnl_item_t d[4];
+    int nd = parse_dhl_parcels(dhl_sample, d, 4);
+    assert(nd == 1);
+    assert(strcmp(d[0].carrier, "DHL") == 0);
+    assert(strcmp(d[0].barcode, "3SDFC1678459753") == 0);
+    assert(strcmp(d[0].sender_company, "Daan Honing") == 0);
+    assert(strcmp(d[0].sender_town, "Rotterdam") == 0);
+    assert(strcmp(d[0].status, "Delivered") == 0);
+
+    printf("[bench] PostNL/DHL JSON parser, state writer, and legacy import OK\n");
     return 0;
 }
 
@@ -700,8 +844,9 @@ int main(int argc, char **argv) {
     fprintf(stderr, "[postnl] starting (user='%s' interval=%dm history=%dm notify=%d)\n",
             g_user, g_interval_min, g_history_months, g_notify);
 
-    if (g_user[0] && g_pass[0] && access(INBOX_PATH, F_OK) == 0) {
-        process_inbox(0);
+    if (((g_user[0] && g_pass[0]) && access(INBOX_PATH, F_OK) == 0) ||
+        ((g_dhl_user[0] && g_dhl_pass[0]) && access(DHL_PATH, F_OK) == 0)) {
+        process_inbox(0, 0);
     }
 
     time_t last_poll = 0;
