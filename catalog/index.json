@@ -105,6 +105,13 @@
       "version": "1.0.0",
       "description": "Actuele 112/P2000 hulpdiensten-meldingen per gemeente of landelijk (via Sirenes.app / Alarmeringen.nl RSS).",
       "url": "https://raw.githubusercontent.com/ToonzDev/freetoon-integrations/main/packages/p2000.tgz"
+    },
+    {
+      "id": "postnl",
+      "name": "PostNL Pakketten",
+      "version": "1.0.0",
+      "description": "Volg inkomende en verstuurde PostNL pakketten via uw Mijn PostNL account, inclusief bezorgtijdvak en meldingen.",
+      "url": "https://raw.githubusercontent.com/ToonzDev/freetoon-integrations/main/packages/postnl.tgz"
     }
   ]
 }
