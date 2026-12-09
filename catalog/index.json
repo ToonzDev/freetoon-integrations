@@ -98,6 +98,13 @@
       "version": "1.0.2",
       "description": "Bedien en monitor tot 4 Daikin airco-units via de lokale WiFi API (aan/uit, modus, temperatuur, ventilator en swing).",
       "url": "https://raw.githubusercontent.com/ToonzDev/freetoon-integrations/main/packages/daikin.tgz"
+    },
+    {
+      "id": "p2000",
+      "name": "P2000 Meldingen",
+      "version": "1.0.0",
+      "description": "Actuele 112/P2000 hulpdiensten-meldingen per gemeente of landelijk (via Sirenes.app / Alarmeringen.nl RSS).",
+      "url": "https://raw.githubusercontent.com/ToonzDev/freetoon-integrations/main/packages/p2000.tgz"
     }
   ]
 }
