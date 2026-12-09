@@ -374,23 +374,23 @@ lv_obj_t * screen_create(void) {
     lv_label_set_text(lc, LV_SYMBOL_CLOSE);
     lv_obj_center(lc);
 
+    lv_obj_t *b_cfg = lv_btn_create(s_modal);
+    lv_obj_set_size(b_cfg, x_w, x_h);
+    lv_obj_align(b_cfg, LV_ALIGN_TOP_RIGHT, SX(-12) - (x_w + SX(8)), SY(8));
+    lv_obj_set_style_bg_color(b_cfg, lv_color_hex(THEME_BTN_BG), 0);
+    lv_obj_add_event_cb(b_cfg, on_cfg_open, LV_EVENT_CLICKED, NULL);
+    lv_obj_t *lcfg = lv_label_create(b_cfg);
+    lv_label_set_text(lcfg, LV_SYMBOL_SETTINGS);
+    lv_obj_center(lcfg);
+
     lv_obj_t *b_ref = lv_btn_create(s_modal);
     lv_obj_set_size(b_ref, x_w, x_h);
-    lv_obj_align(b_ref, LV_ALIGN_TOP_RIGHT, SX(-12) - x_w - SX(8), SY(8));
+    lv_obj_align(b_ref, LV_ALIGN_TOP_RIGHT, SX(-12) - 2 * (x_w + SX(8)), SY(8));
     lv_obj_set_style_bg_color(b_ref, lv_color_hex(THEME_BTN_BG), 0);
     lv_obj_add_event_cb(b_ref, on_refresh_click, LV_EVENT_CLICKED, NULL);
     lv_obj_t *lr = lv_label_create(b_ref);
     lv_label_set_text(lr, LV_SYMBOL_REFRESH);
     lv_obj_center(lr);
-
-    lv_obj_t *b_cfg = lv_btn_create(s_modal);
-    lv_obj_set_size(b_cfg, SX(110), x_h);
-    lv_obj_align(b_cfg, LV_ALIGN_TOP_RIGHT, SX(-12) - 2 * (x_w + SX(8)) - SX(46), SY(8));
-    lv_obj_set_style_bg_color(b_cfg, lv_color_hex(THEME_BTN_BG), 0);
-    lv_obj_add_event_cb(b_cfg, on_cfg_open, LV_EVENT_CLICKED, NULL);
-    lv_obj_t *lcfg = lv_label_create(b_cfg);
-    lv_label_set_text(lcfg, "Instellen");
-    lv_obj_center(lcfg);
 
     lv_obj_t *title = lv_label_create(s_modal);
     lv_label_set_text(title, "Daikin Airco");
@@ -398,20 +398,22 @@ lv_obj_t * screen_create(void) {
     lv_obj_set_style_text_color(title, lv_color_hex(THEME_TEXT_HI), 0);
     lv_obj_set_pos(title, SX(16), SY(12));
 
-    /* Unit selector row */
+    /* Unit selector row (same size & font as Mode/Fan buttons) */
     for (int i = 0; i < MAX_UNITS; i++) {
         s_unit_btns[i] = lv_btn_create(s_modal);
-        lv_obj_set_size(s_unit_btns[i], SX(145), SY(36));
-        lv_obj_set_pos(s_unit_btns[i], SX(16) + i * SX(153), SY(56));
+        lv_obj_set_size(s_unit_btns[i], SX(236), SY(68));
+        lv_obj_set_pos(s_unit_btns[i], SX(16) + i * SX(251), SY(60));
+        lv_obj_set_style_radius(s_unit_btns[i], 10, 0);
         lv_obj_add_event_cb(s_unit_btns[i], on_unit_click, LV_EVENT_CLICKED, (void *)(intptr_t)i);
         s_unit_lbls[i] = lv_label_create(s_unit_btns[i]);
+        lv_obj_set_style_text_font(s_unit_lbls[i], SF(20), 0);
         lv_obj_center(s_unit_lbls[i]);
     }
 
     /* Main card: Indoor temp + Outdoor temp + Power + Setpoint +/- */
     lv_obj_t *card = lv_obj_create(s_modal);
     lv_obj_set_size(card, LV_HOR_RES - SX(32), SY(135));
-    lv_obj_set_pos(card, SX(16), SY(102));
+    lv_obj_set_pos(card, SX(16), SY(140));
     lv_obj_set_style_bg_color(card, lv_color_hex(THEME_CARD_BG), 0);
     lv_obj_set_style_border_color(card, lv_color_hex(THEME_BORDER), 0);
     lv_obj_set_style_border_width(card, 1, 0);
@@ -467,7 +469,7 @@ lv_obj_t * screen_create(void) {
     for (int i = 0; i < 5; i++) {
         s_mode_btns[i] = lv_btn_create(s_modal);
         lv_obj_set_size(s_mode_btns[i], SX(186), SY(68));
-        lv_obj_set_pos(s_mode_btns[i], SX(16) + i * SX(201), SY(254));
+        lv_obj_set_pos(s_mode_btns[i], SX(16) + i * SX(201), SY(289));
         lv_obj_set_style_radius(s_mode_btns[i], 10, 0);
         lv_obj_add_event_cb(s_mode_btns[i], on_mode_click, LV_EVENT_CLICKED, (void *)(intptr_t)i);
         lv_obj_t *ml = lv_label_create(s_mode_btns[i]);
@@ -480,7 +482,7 @@ lv_obj_t * screen_create(void) {
     for (int i = 0; i < 5; i++) {
         s_fan_btns[i] = lv_btn_create(s_modal);
         lv_obj_set_size(s_fan_btns[i], SX(138), SY(68));
-        lv_obj_set_pos(s_fan_btns[i], SX(16) + i * SX(150), SY(340));
+        lv_obj_set_pos(s_fan_btns[i], SX(16) + i * SX(150), SY(371));
         lv_obj_set_style_radius(s_fan_btns[i], 10, 0);
         lv_obj_add_event_cb(s_fan_btns[i], on_fan_click, LV_EVENT_CLICKED, (void *)(intptr_t)i);
         lv_obj_t *fl = lv_label_create(s_fan_btns[i]);
@@ -491,7 +493,7 @@ lv_obj_t * screen_create(void) {
 
     s_btn_swing = lv_btn_create(s_modal);
     lv_obj_set_size(s_btn_swing, SX(236), SY(68));
-    lv_obj_set_pos(s_btn_swing, SX(770), SY(340));
+    lv_obj_set_pos(s_btn_swing, SX(770), SY(371));
     lv_obj_set_style_radius(s_btn_swing, 10, 0);
     lv_obj_set_style_bg_color(s_btn_swing, lv_color_hex(THEME_BTN_BG), 0);
     lv_obj_add_event_cb(s_btn_swing, on_swing_click, LV_EVENT_CLICKED, NULL);

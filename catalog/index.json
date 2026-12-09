@@ -95,7 +95,7 @@
     {
       "id": "daikin",
       "name": "Daikin Airco",
-      "version": "1.0.1",
+      "version": "1.0.2",
       "description": "Bedien en monitor tot 4 Daikin airco-units via de lokale WiFi API (aan/uit, modus, temperatuur, ventilator en swing).",
       "url": "https://raw.githubusercontent.com/ToonzDev/freetoon-integrations/main/packages/daikin.tgz"
     }
