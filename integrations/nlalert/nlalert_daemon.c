@@ -27,7 +27,9 @@
 #define BASE_DIR        "/mnt/data/integrations/nlalert"
 #define CONF_PATH       BASE_DIR "/nlalert.conf"
 #define STATE_PATH      BASE_DIR "/state.json"
+#define LAST_ID_PATH    BASE_DIR "/last_notified.id"
 #define TRIG_PATH       BASE_DIR "/reload.trig"
+#define TOONUI_CFG_PATH "/mnt/data/toonui.cfg"
 #define API_URL         "https://api.public-warning.app/api/v1/providers/nl-alert/alerts"
 
 #define POLL_INTERVAL_S 60
@@ -52,6 +54,7 @@ static double g_lon = 4.5400;
 static int    g_days = 7;
 static int    g_filter = 1;
 static time_t g_conf_mtime = 0;
+static char   g_last_notified_id[64] = "";
 
 static void on_signal(int sig) {
     (void)sig;
@@ -289,6 +292,66 @@ static int post_to_freetoon(const char *title, const char *val,
     return 0;
 }
 
+static int read_notify_token(char *out, size_t cap) {
+    out[0] = '\0';
+    FILE *f = fopen(TOONUI_CFG_PATH, "r");
+    if (!f) return -1;
+    int enabled = 0;
+    char line[256];
+    while (fgets(line, sizeof(line), f)) {
+        size_t len = strlen(line);
+        while (len > 0 && (line[len - 1] == '\n' || line[len - 1] == '\r')) line[--len] = '\0';
+        if (strcmp(line, "notify_enabled=1") == 0) enabled = 1;
+        else if (strncmp(line, "notify_token=", 13) == 0) {
+            snprintf(out, cap, "%s", line + 13);
+        }
+    }
+    fclose(f);
+    return (enabled && out[0]) ? 0 : -1;
+}
+
+static void post_urgent_popup(const char *id, const char *msg, int clear) {
+    char tok[100];
+    if (read_notify_token(tok, sizeof(tok)) != 0) return;
+
+    int s = socket(AF_INET, SOCK_STREAM, 0);
+    if (s < 0) return;
+    struct sockaddr_in a = {0};
+    a.sin_family = AF_INET;
+    a.sin_port = htons(10081);
+    a.sin_addr.s_addr = htonl(0x7f000001);
+    struct timeval tv = { .tv_sec = 2, .tv_usec = 0 };
+    setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+    setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    if (connect(s, (struct sockaddr *)&a, sizeof(a)) != 0) { close(s); return; }
+
+    char eid[40], emsg[380], body[640];
+    snprintf(eid, sizeof(eid), "nl-%s", id && id[0] ? id : "alert");
+    if (clear) {
+        snprintf(body, sizeof(body), "{\"id\":\"%s\",\"clear\":true}", eid);
+    } else {
+        json_escape(msg ? msg : "", emsg, sizeof(emsg));
+        snprintf(body, sizeof(body),
+            "{\"id\":\"%s\",\"title\":\"NL-Alert\",\"text\":\"%s\","
+            "\"sender\":\"NL-Alert\",\"icon\":\"bell\",\"priority\":\"urgent\",\"timeout\":0}",
+            eid, emsg);
+    }
+
+    char req[1024];
+    int rn = snprintf(req, sizeof(req),
+        "POST /api/notify HTTP/1.0\r\n"
+        "Host: 127.0.0.1:10081\r\n"
+        "Authorization: Bearer %s\r\n"
+        "Content-Type: application/json\r\n"
+        "Content-Length: %zu\r\n"
+        "Connection: close\r\n\r\n%s",
+        tok, strlen(body), body);
+
+    ssize_t wr = send(s, req, (size_t)rn, 0);
+    (void)wr;
+    close(s);
+}
+
 static int write_state_file(const char *path, const nlalert_item_t *items, int n,
                             int active_cnt, time_t now) {
     char tmp[256];
@@ -361,14 +424,27 @@ static void fetch_and_update(void) {
         snprintf(val, sizeof(val), "%d actief", active_cnt);
         snprintf(sub, sizeof(sub), "%.44s", first_active->message);
         post_to_freetoon("NL-Alert", val, sub, first_active->message);
-    } else if (n > 0) {
-        snprintf(val, sizeof(val), "Geen actief");
-        snprintf(sub, sizeof(sub), "%d in %dd", n, g_days);
-        post_to_freetoon("NL-Alert", val, sub, "");
+        if (strcmp(g_last_notified_id, first_active->id) != 0) {
+            post_urgent_popup(first_active->id, first_active->message, 0);
+            snprintf(g_last_notified_id, sizeof(g_last_notified_id), "%s", first_active->id);
+            FILE *lf = fopen(LAST_ID_PATH, "w");
+            if (lf) { fprintf(lf, "%s\n", g_last_notified_id); fclose(lf); }
+        }
     } else {
-        snprintf(val, sizeof(val), "Geen");
-        snprintf(sub, sizeof(sub), g_filter ? "Regio OK" : "NL OK");
-        post_to_freetoon("NL-Alert", val, sub, "");
+        if (g_last_notified_id[0]) {
+            post_urgent_popup(g_last_notified_id, "", 1);
+            g_last_notified_id[0] = '\0';
+            unlink(LAST_ID_PATH);
+        }
+        if (n > 0) {
+            snprintf(val, sizeof(val), "Geen actief");
+            snprintf(sub, sizeof(sub), "%d in %dd", n, g_days);
+            post_to_freetoon("NL-Alert", val, sub, "");
+        } else {
+            snprintf(val, sizeof(val), "Geen");
+            snprintf(sub, sizeof(sub), g_filter ? "Regio OK" : "NL OK");
+            post_to_freetoon("NL-Alert", val, sub, "");
+        }
     }
 }
 
@@ -422,6 +498,18 @@ int main(int argc, char **argv) {
     signal(SIGTERM, on_signal);
     mkdir(BASE_DIR, 0755);
     read_config();
+    {
+        FILE *lf = fopen(LAST_ID_PATH, "r");
+        if (lf) {
+            if (fgets(g_last_notified_id, sizeof(g_last_notified_id), lf)) {
+                size_t l = strlen(g_last_notified_id);
+                while (l > 0 && (g_last_notified_id[l - 1] == '\n' || g_last_notified_id[l - 1] == '\r')) {
+                    g_last_notified_id[--l] = '\0';
+                }
+            }
+            fclose(lf);
+        }
+    }
     fprintf(stderr, "[nlalert] starting (lat=%.4f lon=%.4f days=%d filter=%d)\n",
             g_lat, g_lon, g_days, g_filter);
 
