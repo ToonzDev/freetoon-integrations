@@ -282,6 +282,14 @@ static void load_state_and_refresh(void) {
 
     int active = json_get_int(buf, "active", 0);
     int count  = json_get_int(buf, "count", 0);
+    int err    = json_get_int(buf, "error", 0);
+    if (err) {
+        lv_label_set_text(s_lbl_badge, "Verbindingsfout");
+        lv_obj_set_style_bg_color(s_badge, lv_color_hex(0xb45309), 0);
+        add_alert_card("", 0, "Kon NL-Alert API niet bereiken. Controleer de internetverbinding.");
+        free(buf);
+        return;
+    }
     if (active > 0) {
         char btxt[32];
         snprintf(btxt, sizeof(btxt), "%d ACTIEF", active);

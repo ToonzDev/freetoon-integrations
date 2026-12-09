@@ -88,7 +88,7 @@
     {
       "id": "nlalert",
       "name": "NL-Alert",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "description": "Actuele NL-Alert meldingen uit de officiele Public Warning API, met regiofiltering op basis van coordinaten.",
       "url": "https://raw.githubusercontent.com/ToonzDev/freetoon-integrations/main/packages/nlalert.tgz"
     }

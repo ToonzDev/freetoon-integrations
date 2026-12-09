@@ -315,7 +315,7 @@ static void fetch_and_update(void) {
     char *buf = malloc(MAX_JSON_BUF);
     if (!buf) return;
 
-    FILE *fp = popen("curl -s -m 15 -L -A 'Mozilla/5.0' '" API_URL "'", "r");
+    FILE *fp = popen("/usr/bin/curl -s -k -4 -m 15 -L -A 'Mozilla/5.0' '" API_URL "'", "r");
     if (!fp) { free(buf); return; }
 
     size_t total = 0;
@@ -327,8 +327,15 @@ static void fetch_and_update(void) {
     buf[total] = '\0';
     int rc = pclose(fp);
 
-    if (rc != 0 || total < 10) {
+    if (rc != 0 || total < 8) {
+        fprintf(stderr, "[nlalert] fetch failed rc=%d bytes=%zu\n", rc, total);
         post_to_freetoon("NL-Alert", "Fout", "Geen verbinding", "");
+        FILE *ef = fopen(STATE_PATH ".tmp", "w");
+        if (ef) {
+            fprintf(ef, "{\"updated\":%ld,\"active\":0,\"count\":0,\"error\":1,\"alerts\":[]}\n", (long)time(NULL));
+            fclose(ef);
+            rename(STATE_PATH ".tmp", STATE_PATH);
+        }
         free(buf);
         return;
     }
@@ -415,6 +422,8 @@ int main(int argc, char **argv) {
     signal(SIGTERM, on_signal);
     mkdir(BASE_DIR, 0755);
     read_config();
+    fprintf(stderr, "[nlalert] starting (lat=%.4f lon=%.4f days=%d filter=%d)\n",
+            g_lat, g_lon, g_days, g_filter);
 
     time_t last_poll = 0;
     while (g_running) {
