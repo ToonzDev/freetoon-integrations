@@ -1,0 +1,11 @@
+#!/bin/sh
+DIR="$(dirname "$0")"
+ARCH="$(uname -m)"
+case "$ARCH" in
+    armv5*)
+        exec "$DIR/freetoon-app-nlalert.toon1" "$@"
+        ;;
+    *)
+        exec "$DIR/freetoon-app-nlalert.toon2" "$@"
+        ;;
+esac

@@ -84,6 +84,13 @@
       "version": "0.1.1",
       "description": "Actuele files en afsluitingen in Nederland (NDW open data), met je eigen wegen bovenaan.",
       "url": "https://raw.githubusercontent.com/ToonzDev/freetoon-integrations/main/packages/verkeer.tgz"
+    },
+    {
+      "id": "nlalert",
+      "name": "NL-Alert",
+      "version": "1.0.0",
+      "description": "Actuele NL-Alert meldingen uit de officiele Public Warning API, met regiofiltering op basis van coordinaten.",
+      "url": "https://raw.githubusercontent.com/ToonzDev/freetoon-integrations/main/packages/nlalert.tgz"
     }
   ]
 }

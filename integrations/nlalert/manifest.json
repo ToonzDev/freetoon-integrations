@@ -1,0 +1,24 @@
+{
+  "id": "nlalert",
+  "name": "NL-Alert",
+  "version": "1.0.0",
+  "binary": "freetoon-app-nlalert",
+  "args": [],
+  "service_id": "nlalert",
+  "tile": {
+    "title": "NL-Alert",
+    "color": "0xef4444",
+    "icon": "bell",
+    "value_field": "value",
+    "value_unit": "",
+    "subtitle_field": "subtitle",
+    "subtitle_unit": ""
+  },
+  "detail_screen": {
+    "type": "plugin",
+    "library": "nlalert_ui.so",
+    "entry": "screen_create"
+  },
+  "description": "Actuele NL-Alert meldingen uit de officiele Public Warning API, met regiofiltering op basis van coordinaten.",
+  "license": "MIT"
+}
