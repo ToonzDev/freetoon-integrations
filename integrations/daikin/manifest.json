@@ -1,0 +1,24 @@
+{
+  "id": "daikin",
+  "name": "Daikin Airco",
+  "version": "1.0.0",
+  "binary": "freetoon-app-daikin",
+  "args": [],
+  "service_id": "daikin",
+  "tile": {
+    "title": "Daikin",
+    "color": "0x0284c7",
+    "icon": "fan",
+    "value_field": "value",
+    "value_unit": "",
+    "subtitle_field": "subtitle",
+    "subtitle_unit": ""
+  },
+  "detail_screen": {
+    "type": "plugin",
+    "library": "daikin_ui.so",
+    "entry": "screen_create"
+  },
+  "description": "Bedien en monitor tot 4 Daikin airco-units via de lokale WiFi API (aan/uit, modus, temperatuur, ventilator en swing).",
+  "license": "MIT"
+}
