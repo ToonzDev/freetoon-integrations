@@ -109,7 +109,7 @@
     {
       "id": "postnl",
       "name": "PostNL & DHL Pakketten",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "description": "Volg inkomende en verstuurde PostNL- en inkomende DHL-pakketten via uw Mijn PostNL en Mijn DHL account, inclusief bezorgtijdvak en meldingen.",
       "url": "https://raw.githubusercontent.com/ToonzDev/freetoon-integrations/main/packages/postnl.tgz"
     }

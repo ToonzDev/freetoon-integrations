@@ -51,6 +51,7 @@ typedef struct {
     char deldate[32];
     char tf_from[32];
     char tf_to[32];
+    char sort_date[32];
     char sender_company[128];
     char sender_last[96];
     char sender_town[64];
@@ -420,6 +421,7 @@ static int parse_dhl_parcels(const char *json, postnl_item_t *items, int max_ite
         extract_sub_jstr(p, end, "receivingTimeIndication", "start", rstart, sizeof(rstart));
         extract_sub_jstr(p, end, "receivingTimeIndication", "end", rend, sizeof(rend));
         extract_jstr(p, end, "createdAt", created, sizeof(created));
+        snprintf(it->sort_date, sizeof(it->sort_date), "%s", created);
 
         const char *ret_ptr = strstr(p, "\"isReturnedToShipper\":true");
         int is_ret = (ret_ptr && ret_ptr < end) ? 1 : 0;
@@ -615,6 +617,28 @@ static int run_fetcher_script(const char *script_name,
     return -1;
 }
 
+static const char *parcel_sort_key(const postnl_item_t *it) {
+    if (strcmp(it->status, "Delivered") == 0) {
+        if (it->deldate[0]) return it->deldate;
+        if (it->tf_from[0]) return it->tf_from;
+        return it->sort_date;
+    }
+    if (it->tf_from[0]) return it->tf_from;
+    if (it->deldate[0]) return it->deldate;
+    return it->sort_date;
+}
+
+static int cmp_parcel_desc(const void *a, const void *b) {
+    const postnl_item_t *pa = (const postnl_item_t *)a;
+    const postnl_item_t *pb = (const postnl_item_t *)b;
+    int act_a = (strcmp(pa->status, "Delivered") != 0) ? 1 : 0;
+    int act_b = (strcmp(pb->status, "Delivered") != 0) ? 1 : 0;
+    if (act_a != act_b) return act_b - act_a; /* active/new parcels first */
+    const char *ka = parcel_sort_key(pa);
+    const char *kb = parcel_sort_key(pb);
+    return strcmp(kb, ka); /* newest / latest date first */
+}
+
 static void process_inbox(int postnl_rc, int dhl_rc) {
     char lastupd[32] = "";
     FILE *lf = fopen(LASTUPDATE_PATH, "r");
@@ -678,6 +702,9 @@ static void process_inbox(int postnl_rc, int dhl_rc) {
         post_to_freetoon("PostNL", "Fout", "Inloggen mislukt", "");
         return;
     }
+
+    if (n_recv > 1) qsort(recv_items, (size_t)n_recv, sizeof(recv_items[0]), cmp_parcel_desc);
+    if (n_send > 1) qsort(send_items, (size_t)n_send, sizeof(send_items[0]), cmp_parcel_desc);
 
     write_state_file(STATE_PATH, 1, 0, lastupd,
                      recv_items, n_recv, send_items, n_send);
@@ -806,6 +833,10 @@ static int run_bench(void) {
     assert(strcmp(d[0].sender_company, "Daan Honing") == 0);
     assert(strcmp(d[0].sender_town, "Rotterdam") == 0);
     assert(strcmp(d[0].status, "Delivered") == 0);
+
+    postnl_item_t mix[2] = { d[0], r[0] }; /* d[0]=Delivered 12-08, r[0]=Open 12-10 */
+    qsort(mix, 2, sizeof(mix[0]), cmp_parcel_desc);
+    assert(strcmp(mix[0].barcode, "3SABCD1234567") == 0);
 
     printf("[bench] PostNL/DHL JSON parser, state writer, and legacy import OK\n");
     return 0;
