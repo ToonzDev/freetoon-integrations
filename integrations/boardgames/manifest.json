@@ -1,0 +1,24 @@
+{
+  "id": "boardgames",
+  "name": "Bordspellen",
+  "version": "2.0.0",
+  "binary": "freetoon-app-boardgames",
+  "args": [],
+  "service_id": "boardgames",
+  "tile": {
+    "title": "Bordspellen",
+    "color": "0x7c3aed",
+    "icon": "game",
+    "value_field": "value",
+    "value_unit": "",
+    "subtitle_field": "subtitle",
+    "subtitle_unit": ""
+  },
+  "detail_screen": {
+    "type": "plugin",
+    "library": "boardgames_ui.so",
+    "entry": "screen_create"
+  },
+  "description": "Dammen, schaken, vier op een rij en reversi: tegen Toon, met z'n tweeen op het scherm, tegen een andere Toon of online via de server.",
+  "license": "MIT"
+}

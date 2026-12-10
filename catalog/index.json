@@ -112,6 +112,14 @@
       "version": "1.1.2",
       "description": "Volg inkomende en verstuurde PostNL- en inkomende DHL-pakketten via uw Mijn PostNL en Mijn DHL account, inclusief bezorgtijdvak en meldingen.",
       "url": "https://raw.githubusercontent.com/ToonzDev/freetoon-integrations/main/packages/postnl.tgz"
+    },
+    {
+      "id": "boardgames",
+      "name": "Bordspellen",
+      "version": "2.0.0",
+      "description": "Dammen, schaken, vier op een rij en reversi: tegen Toon, met z'n tweeen op het scherm, tegen een andere Toon of online via de server (ook willekeurige tegenstanders en meespelen op je telefoon).",
+      "url": "https://raw.githubusercontent.com/ToonzDev/freetoon-integrations/main/packages/boardgames.tgz",
+      "min_toonui": "1.0.22"
     }
   ]
 }
