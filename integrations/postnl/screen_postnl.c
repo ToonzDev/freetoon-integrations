@@ -33,6 +33,7 @@ static int  s_months = 1;
 static int  s_custom_name = 1;
 static int  s_notify = 0;
 static int  s_show_sent = 0;
+static int  s_has_second = 0;        /* a second account is set (on the web page) */
 
 static lv_obj_t * s_modal = NULL;
 static lv_obj_t * s_lbl_updated = NULL;
@@ -63,6 +64,7 @@ static void load_state_and_refresh(void);
 static void read_config(void) {
     FILE *f = fopen(CONF_PATH, "r");
     if (!f) return;
+    s_has_second = 0;
     char line[320];
     while (fgets(line, sizeof(line), f)) {
         size_t len = strlen(line);
@@ -71,6 +73,8 @@ static void read_config(void) {
         else if (strncmp(line, "password=", 9) == 0) snprintf(s_pass, sizeof(s_pass), "%s", line + 9);
         else if (strncmp(line, "dhl_username=", 13) == 0) snprintf(s_dhl_user, sizeof(s_dhl_user), "%s", line + 13);
         else if (strncmp(line, "dhl_password=", 13) == 0) snprintf(s_dhl_pass, sizeof(s_dhl_pass), "%s", line + 13);
+        else if (strncmp(line, "username2=", 10) == 0 || strncmp(line, "dhl_username2=", 14) == 0)
+            s_has_second |= strchr(line, '=')[1] != '\0';
         else if (strncmp(line, "interval=", 9) == 0) {
             int v = atoi(line + 9);
             if (v < 20) v = 20;
@@ -90,13 +94,39 @@ static void read_config(void) {
     fclose(f);
 }
 
+/* Rewrites the settings this screen edits and keeps every other line as it
+ * is: the second PostNL and DHL accounts (username2=, dhl_username2= ...)
+ * are entered on the web page, and saving here must not drop them. */
 static void save_config_and_trigger(void) {
+    static const char * const own[] = { "username=", "password=", "dhl_username=", "dhl_password=",
+                                        "interval=", "history_months=", "custom_name=", "notify=" };
+    char keep[2048] = "";
+    size_t kl = 0;
+    FILE *in = fopen(CONF_PATH, "r");
+    if (in) {
+        char line[320];
+        while (fgets(line, sizeof(line), in)) {
+            int mine = 0;
+            for (size_t i = 0; i < sizeof(own) / sizeof(own[0]); i++)
+                if (strncmp(line, own[i], strlen(own[i])) == 0) mine = 1;
+            size_t l = strlen(line);
+            if (!mine && l && kl + l + 1 < sizeof(keep)) {
+                memcpy(keep + kl, line, l);
+                kl += l;
+                if (line[l - 1] != '\n') keep[kl++] = '\n';
+                keep[kl] = '\0';
+            }
+        }
+        fclose(in);
+    }
     mkdir(BASE_DIR, 0755);
-    FILE *f = fopen(CONF_PATH, "w");
+    char tmp[160];
+    snprintf(tmp, sizeof(tmp), "%s.tmp", CONF_PATH);
+    FILE *f = fopen(tmp, "w");
     if (f) {
-        fprintf(f, "username=%s\npassword=%s\ndhl_username=%s\ndhl_password=%s\ninterval=%d\nhistory_months=%d\ncustom_name=%d\nnotify=%d\n",
-                s_user, s_pass, s_dhl_user, s_dhl_pass, s_interval, s_months, s_custom_name, s_notify);
-        fclose(f);
+        fprintf(f, "username=%s\npassword=%s\ndhl_username=%s\ndhl_password=%s\ninterval=%d\nhistory_months=%d\ncustom_name=%d\nnotify=%d\n%s",
+                s_user, s_pass, s_dhl_user, s_dhl_pass, s_interval, s_months, s_custom_name, s_notify, keep);
+        if (fclose(f) == 0) rename(tmp, CONF_PATH); else unlink(tmp);
     }
     FILE *t = fopen(TRIG_PATH, "w");
     if (t) { fprintf(t, "1\n"); fclose(t); }
@@ -340,6 +370,12 @@ static void on_cfg_open(lv_event_t *e) {
     lv_label_set_text(s_lbl_cname, s_cfg_cname ? "Eigen naam: AAN" : "Eigen naam: UIT");
     lv_obj_center(s_lbl_cname);
 
+    lv_obj_t *hint = lv_label_create(s_cfg_modal);
+    lv_label_set_text(hint, "Een tweede PostNL- en DHL-account vul je in op de FreeToon-webpagina: <Toon-adres>:10081/postnl");
+    lv_obj_set_style_text_font(hint, SF(14), 0);
+    lv_obj_set_style_text_color(hint, lv_color_hex(THEME_TEXT_DIM), 0);
+    lv_obj_set_pos(hint, SX(16), y2 + SY(66));
+
     s_kb = lv_keyboard_create(s_cfg_modal);
     lv_obj_set_size(s_kb, LV_PCT(100), SY(210));
     lv_obj_align(s_kb, LV_ALIGN_BOTTOM_MID, 0, 0);
@@ -496,7 +532,7 @@ static void load_state_and_refresh(void) {
     int err = json_get_int(buf, "error", 0);
     if (!configured) {
         if ((!s_user[0] || !s_pass[0]) && (!s_dhl_user[0] || !s_dhl_pass[0])) read_config();
-        if ((s_user[0] && s_pass[0]) || (s_dhl_user[0] && s_dhl_pass[0])) {
+        if ((s_user[0] && s_pass[0]) || (s_dhl_user[0] && s_dhl_pass[0]) || s_has_second) {
             add_message_card(0xf97316, "PostNL gegevens worden opgehaald...",
                              "Een moment geduld a.u.b.");
         } else {

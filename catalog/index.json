@@ -109,9 +109,10 @@
     {
       "id": "postnl",
       "name": "PostNL & DHL Pakketten",
-      "version": "1.1.2",
-      "description": "Volg inkomende en verstuurde PostNL- en inkomende DHL-pakketten via uw Mijn PostNL en Mijn DHL account, inclusief bezorgtijdvak en meldingen.",
-      "url": "https://raw.githubusercontent.com/ToonzDev/freetoon-integrations/main/packages/postnl.tgz"
+      "version": "1.2.0",
+      "description": "Volg inkomende en verstuurde PostNL- en inkomende DHL-pakketten via uw Mijn PostNL- en Mijn DHL-accounts (van elk maximaal twee, in te stellen op de webpagina :10081/postnl), inclusief bezorgtijdvak en meldingen.",
+      "url": "https://raw.githubusercontent.com/ToonzDev/freetoon-integrations/main/packages/postnl.tgz",
+      "min_toonui": "1.0.34"
     },
     {
       "id": "boardgames",

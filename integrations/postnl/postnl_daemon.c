@@ -2,7 +2,8 @@
  * postnl_daemon.c — FreeToon PostNL Companion Daemon
  *
  * Runs postnl.sh (Akamai Identity Cloud / Janrain Capture + GraphQL + T&T)
- * on the configured interval (or on reload.trig), parses POSTNL-Inbox.json,
+ * and dhl.sh for up to two PostNL and two DHL accounts on the configured
+ * interval (or on reload.trig), combines the parcels of all accounts,
  * writes /mnt/data/integrations/postnl/state.json for postnl_ui.so, pushes
  * the next expected parcel to :10081/api/v1/marketplace/apps/postnl/state,
  * and optionally sends an on-screen popup via /api/notify when notify=1.
@@ -34,13 +35,11 @@
 #define TOONUI_CFG_PATH "/mnt/data/toonui.cfg"
 
 #define TMP_DIR         "/tmp/postnl"
-#define INBOX_PATH      TMP_DIR "/POSTNL-Inbox.json"
-#define DHL_PATH        TMP_DIR "/DHL-Parcels.json"
-#define LASTUPDATE_PATH TMP_DIR "/lastupdate.log"
-#define REFRESH_PATH    TMP_DIR "/postnl-refreshtoken"
 
 #define MAX_JSON_BUF    (256 * 1024)
-#define MAX_ITEMS       40
+#define MAX_ITEMS       120
+#define N_ACCOUNTS      4
+#define TMP_DIR_2       TMP_DIR "/2"
 
 typedef struct {
     char carrier[16];
@@ -62,18 +61,47 @@ typedef struct {
 } postnl_item_t;
 
 static volatile int g_running = 1;
-static char g_user[128] = "";
-static char g_pass[128] = "";
-static char g_dhl_user[128] = "";
-static char g_dhl_pass[128] = "";
+
+/* Accounts: PostNL and DHL, each once or twice. Account 1 of each keeps the
+ * old keys (username=, dhl_username=) and working folder, so an existing
+ * login (PostNL refresh token) carries over; account 2 uses username2= /
+ * dhl_username2= and its own folder for cookies, tokens and output. */
+typedef struct {
+    int  dhl;                   /* 0 PostNL, 1 DHL */
+    int  no;                    /* 1 or 2 */
+    const char *key_user, *key_pass;
+    const char *dir;
+    char user[128], pass[128];
+    char prev_user[128], prev_pass[128];
+    int  rc;                    /* exit code of the last fetch */
+} account_t;
+
+static account_t g_acc[N_ACCOUNTS] = {
+    { 0, 1, "username=",      "password=",      TMP_DIR,   "", "", "", "", 0 },
+    { 1, 1, "dhl_username=",  "dhl_password=",  TMP_DIR,   "", "", "", "", 0 },
+    { 0, 2, "username2=",     "password2=",     TMP_DIR_2, "", "", "", "", 0 },
+    { 1, 2, "dhl_username2=", "dhl_password2=", TMP_DIR_2, "", "", "", "", 0 },
+};
+#define g_user     g_acc[0].user
+#define g_pass     g_acc[0].pass
+#define g_dhl_user g_acc[1].user
+#define g_dhl_pass g_acc[1].pass
+static char g_failed[96] = "";   /* accounts whose last fetch failed, for the web page */
+
+static int acc_on(const account_t *a) { return a->user[0] && a->pass[0]; }
+
+static void acc_name(const account_t *a, char *out, size_t n) {
+    /* "PostNL" / "DHL" while there is one of that carrier, else "PostNL 2" ... */
+    int two = acc_on(&g_acc[a->dhl ? 3 : 2]) && acc_on(&g_acc[a->dhl ? 1 : 0]);
+    if (two) snprintf(out, n, "%s %d", a->dhl ? "DHL" : "PostNL", a->no);
+    else snprintf(out, n, "%s", a->dhl ? "DHL" : "PostNL");
+}
 static int  g_interval_min = 120;
 static int  g_history_months = 1;
 static int  g_custom_name = 1;
 static int  g_notify = 0;
 static time_t g_conf_mtime = 0;
 static char g_last_id[128] = "";
-static char g_prev_user[128] = "";
-static char g_prev_pass[128] = "";
 
 static void on_signal(int sig) {
     (void)sig;
@@ -91,21 +119,28 @@ static void json_escape(const char *in, char *out, size_t cap) {
     out[o] = '\0';
 }
 
-static void read_config(void) {
-    FILE *f = fopen(CONF_PATH, "r");
-    if (!f) return;
+static int read_config_from(const char *path) {
+    FILE *f = fopen(path, "r");
+    if (!f) return -1;
+    for (int k = 0; k < N_ACCOUNTS; k++) g_acc[k].user[0] = g_acc[k].pass[0] = '\0';
     char line[320];
     while (fgets(line, sizeof(line), f)) {
         size_t len = strlen(line);
         while (len > 0 && (line[len - 1] == '\n' || line[len - 1] == '\r')) line[--len] = '\0';
-        if (strncmp(line, "username=", 9) == 0) {
-            snprintf(g_user, sizeof(g_user), "%s", line + 9);
-        } else if (strncmp(line, "password=", 9) == 0) {
-            snprintf(g_pass, sizeof(g_pass), "%s", line + 9);
-        } else if (strncmp(line, "dhl_username=", 13) == 0) {
-            snprintf(g_dhl_user, sizeof(g_dhl_user), "%s", line + 13);
-        } else if (strncmp(line, "dhl_password=", 13) == 0) {
-            snprintf(g_dhl_pass, sizeof(g_dhl_pass), "%s", line + 13);
+        int matched = 0;
+        for (int k = 0; k < N_ACCOUNTS && !matched; k++) {
+            account_t *a = &g_acc[k];
+            size_t lu = strlen(a->key_user), lp = strlen(a->key_pass);
+            if (strncmp(line, a->key_user, lu) == 0) {
+                snprintf(a->user, sizeof(a->user), "%s", line + lu);
+                matched = 1;
+            } else if (strncmp(line, a->key_pass, lp) == 0) {
+                snprintf(a->pass, sizeof(a->pass), "%s", line + lp);
+                matched = 1;
+            }
+        }
+        if (matched) {
+            continue;
         } else if (strncmp(line, "interval=", 9) == 0) {
             int v = atoi(line + 9);
             if (v < 20) v = 20;
@@ -124,8 +159,11 @@ static void read_config(void) {
     }
     fclose(f);
     struct stat st;
-    if (stat(CONF_PATH, &st) == 0) g_conf_mtime = st.st_mtime;
+    if (stat(path, &st) == 0) g_conf_mtime = st.st_mtime;
+    return 0;
 }
+
+static void read_config(void) { read_config_from(CONF_PATH); }
 
 static void extract_jstr(const char *start, const char *end, const char *key,
                          char *out, size_t cap);
@@ -487,10 +525,12 @@ static void write_state_file(const char *path, int configured, int err,
     json_escape(g_user, eu, sizeof(eu));
     json_escape(lastupdate ? lastupdate : "", elu, sizeof(elu));
 
+    char efail[160];
+    json_escape(g_failed, efail, sizeof(efail));
     fprintf(f, "{\"updated\":%ld,\"configured\":%d,\"error\":%d,\"lastupdate\":\"%s\","
-               "\"username\":\"%s\",\"interval\":%d,\"history_months\":%d,"
+               "\"username\":\"%s\",\"failed\":\"%s\",\"interval\":%d,\"history_months\":%d,"
                "\"custom_name\":%d,\"notify\":%d,\"receiver\":[",
-            (long)time(NULL), configured, err, elu, eu,
+            (long)time(NULL), configured, err, elu, eu, efail,
             g_interval_min, g_history_months, g_custom_name, g_notify);
 
     char cutoff[16];
@@ -591,7 +631,7 @@ static void get_script_path(const char *name, char *out, size_t cap) {
 static int run_fetcher_script(const char *script_name,
                               const char *env_u, const char *uval,
                               const char *env_p, const char *pval,
-                              int force_login) {
+                              const char *dir, int force_login) {
     char script[512];
     get_script_path(script_name, script, sizeof(script));
     if (access(script, F_OK) != 0) {
@@ -605,10 +645,10 @@ static int run_fetcher_script(const char *script_name,
         setenv(env_u, uval, 1);
         setenv(env_p, pval, 1);
         if (force_login) {
-            char *argv[] = { "/bin/sh", script, "-d", TMP_DIR, "-f", NULL };
+            char *argv[] = { "/bin/sh", script, "-d", (char *)dir, "-f", NULL };
             execv("/bin/sh", argv);
         } else {
-            char *argv[] = { "/bin/sh", script, "-d", TMP_DIR, NULL };
+            char *argv[] = { "/bin/sh", script, "-d", (char *)dir, NULL };
             execv("/bin/sh", argv);
         }
         _exit(127);
@@ -642,14 +682,40 @@ static int cmp_parcel_desc(const void *a, const void *b) {
     return strcmp(kb, ka); /* newest / latest date first */
 }
 
-static void process_inbox(int postnl_rc, int dhl_rc) {
+static char *read_whole(const char *path) {
+    FILE *f = fopen(path, "r");
+    if (!f) return NULL;
+    char *buf = malloc(MAX_JSON_BUF);
+    if (buf) {
+        size_t n = fread(buf, 1, MAX_JSON_BUF - 1, f);
+        buf[n] = '\0';
+    }
+    fclose(f);
+    return buf;
+}
+
+static void acc_file(const account_t *a, char *out, size_t n) {
+    snprintf(out, n, "%s/%s", a->dir, a->dhl ? "DHL-Parcels.json" : "POSTNL-Inbox.json");
+}
+
+/* static: three accounts' worth of parcels is too much for a small stack */
+static postnl_item_t recv_items[MAX_ITEMS];
+static postnl_item_t send_items[MAX_ITEMS];
+
+static void process_inbox(void) {
+    /* the newest "last update" any PostNL account wrote */
     char lastupd[32] = "";
-    FILE *lf = fopen(LASTUPDATE_PATH, "r");
-    if (lf) {
-        if (fgets(lastupd, sizeof(lastupd), lf)) {
-            size_t l = strlen(lastupd);
-            while (l > 0 && (lastupd[l - 1] == '\n' || lastupd[l - 1] == '\r')) lastupd[--l] = '\0';
-            if (strlen(lastupd) > 16) lastupd[16] = '\0';
+    for (int k = 0; k < N_ACCOUNTS; k++) {
+        if (g_acc[k].dhl || !acc_on(&g_acc[k])) continue;
+        char path[160], l[32] = "";
+        snprintf(path, sizeof(path), "%s/lastupdate.log", g_acc[k].dir);
+        FILE *lf = fopen(path, "r");
+        if (!lf) continue;
+        if (fgets(l, sizeof(l), lf)) {
+            size_t len = strlen(l);
+            while (len > 0 && (l[len - 1] == '\n' || l[len - 1] == '\r')) l[--len] = '\0';
+            if (strlen(l) > 16) l[16] = '\0';
+            if (strcmp(l, lastupd) > 0) snprintf(lastupd, sizeof(lastupd), "%s", l);
         }
         fclose(lf);
     }
@@ -662,46 +728,40 @@ static void process_inbox(int postnl_rc, int dhl_rc) {
                  tm_now.tm_hour, tm_now.tm_min);
     }
 
-    postnl_item_t recv_items[MAX_ITEMS];
-    postnl_item_t send_items[MAX_ITEMS];
     int n_recv = 0, n_send = 0;
-    int have_postnl = (g_user[0] && g_pass[0]);
-    int have_dhl    = (g_dhl_user[0] && g_dhl_pass[0]);
+    int have_postnl = acc_on(&g_acc[0]) || acc_on(&g_acc[2]);
+    int have_dhl    = acc_on(&g_acc[1]) || acc_on(&g_acc[3]);
     int ok_any = 0;
+    g_failed[0] = '\0';
 
-    if (have_postnl) {
-        FILE *f = fopen(INBOX_PATH, "r");
-        if (f) {
-            char *buf = malloc(MAX_JSON_BUF);
-            if (buf) {
-                size_t n = fread(buf, 1, MAX_JSON_BUF - 1, f);
-                buf[n] = '\0';
+    for (int k = 0; k < N_ACCOUNTS; k++) {
+        account_t *a = &g_acc[k];
+        if (!acc_on(a)) continue;
+        char path[160];
+        acc_file(a, path, sizeof(path));
+        char *buf = read_whole(path);
+        if (buf) {
+            if (a->dhl) {
+                n_recv += parse_dhl_parcels(buf, recv_items + n_recv, MAX_ITEMS - n_recv);
+            } else {
                 n_recv += parse_array(buf, "receiver", recv_items + n_recv, MAX_ITEMS - n_recv);
                 n_send += parse_array(buf, "sender", send_items + n_send, MAX_ITEMS - n_send);
-                free(buf);
-                if (postnl_rc == 0) ok_any = 1;
             }
-            fclose(f);
+            free(buf);
+            if (a->rc == 0) ok_any = 1;
         }
-    }
-
-    if (have_dhl) {
-        FILE *df = fopen(DHL_PATH, "r");
-        if (df) {
-            char *buf = malloc(MAX_JSON_BUF);
-            if (buf) {
-                size_t n = fread(buf, 1, MAX_JSON_BUF - 1, df);
-                buf[n] = '\0';
-                n_recv += parse_dhl_parcels(buf, recv_items + n_recv, MAX_ITEMS - n_recv);
-                free(buf);
-                if (dhl_rc == 0) ok_any = 1;
-            }
-            fclose(df);
+        if (a->rc != 0 || !buf) {
+            char name[24];
+            acc_name(a, name, sizeof(name));
+            size_t l = strlen(g_failed);
+            snprintf(g_failed + l, sizeof(g_failed) - l, "%s%s", l ? ", " : "", name);
+            fprintf(stderr, "[postnl] %s (%s): fetch failed (rc=%d)\n", name, a->user, a->rc);
         }
     }
 
     if (!ok_any && n_recv == 0 && n_send == 0) {
         write_state_file(STATE_PATH, 1, 1, lastupd, NULL, 0, NULL, 0);
+        (void)have_postnl;
         post_to_freetoon("PostNL", "Fout", "Inloggen mislukt", "");
         return;
     }
@@ -759,22 +819,47 @@ static void process_inbox(int postnl_rc, int dhl_rc) {
     }
 }
 
-static void fetch_and_update(int force_login) {
-    int have_postnl = (g_user[0] && g_pass[0]);
-    int have_dhl    = (g_dhl_user[0] && g_dhl_pass[0]);
-    if (!have_postnl && !have_dhl) {
+static void fetch_and_update(void) {
+    int any = 0, any_file = 0;
+    for (int k = 0; k < N_ACCOUNTS; k++) {
+        if (!acc_on(&g_acc[k])) continue;
+        any = 1;
+        char path[160];
+        acc_file(&g_acc[k], path, sizeof(path));
+        if (access(path, F_OK) == 0) any_file = 1;
+    }
+    if (!any) {
+        g_failed[0] = '\0';
         write_state_file(STATE_PATH, 0, 0, "", NULL, 0, NULL, 0);
         post_to_freetoon("PostNL", "Instellen", "Vul account in", "");
         return;
     }
-    if ((!have_postnl || access(INBOX_PATH, F_OK) != 0) &&
-        (!have_dhl || access(DHL_PATH, F_OK) != 0)) {
+    if (!any_file) {
         write_state_file(STATE_PATH, 1, 0, "Bezig met ophalen...", NULL, 0, NULL, 0);
         post_to_freetoon("PostNL", "Laden...", "Gegevens ophalen", "");
     }
-    int pnl_rc = have_postnl ? run_fetcher_script("postnl.sh", "POSTNL_USER", g_user, "POSTNL_PASS", g_pass, force_login) : 0;
-    int dhl_rc = have_dhl    ? run_fetcher_script("dhl.sh",    "DHL_USER", g_dhl_user, "DHL_PASS", g_dhl_pass, 0) : 0;
-    process_inbox(pnl_rc, dhl_rc);
+    for (int k = 0; k < N_ACCOUNTS; k++) {
+        account_t *a = &g_acc[k];
+        if (!acc_on(a)) { a->rc = 0; continue; }
+        mkdir(a->dir, 0755);
+        /* new e-mail or password for a PostNL account: drop its refresh
+         * token and log in afresh */
+        int force = 0;
+        if (strcmp(a->user, a->prev_user) != 0 || strcmp(a->pass, a->prev_pass) != 0) {
+            if (a->prev_user[0] || a->prev_pass[0]) {
+                force = !a->dhl;
+                char rt[160];
+                snprintf(rt, sizeof(rt), "%s/postnl-refreshtoken", a->dir);
+                if (!a->dhl) unlink(rt);
+            }
+            snprintf(a->prev_user, sizeof(a->prev_user), "%s", a->user);
+            snprintf(a->prev_pass, sizeof(a->prev_pass), "%s", a->pass);
+        }
+        a->rc = a->dhl
+            ? run_fetcher_script("dhl.sh", "DHL_USER", a->user, "DHL_PASS", a->pass, a->dir, 0)
+            : run_fetcher_script("postnl.sh", "POSTNL_USER", a->user, "POSTNL_PASS", a->pass, a->dir, force);
+    }
+    process_inbox();
 }
 
 static int run_bench(void) {
@@ -837,11 +922,33 @@ static int run_bench(void) {
     assert(strcmp(d[0].sender_town, "Rotterdam") == 0);
     assert(strcmp(d[0].status, "Delivered") == 0);
 
+    /* account keys: account 2 of each carrier is read, and a key removed
+     * from the file switches the account off */
+    const char *tmp_c = "/tmp/postnl_bench_accounts.conf";
+    FILE *cf = fopen(tmp_c, "w");
+    assert(cf != NULL);
+    fprintf(cf, "username=a@x\npassword=1\nusername2=b@x\npassword2=2\ndhl_username2=c@x\ndhl_password2=3\n");
+    fclose(cf);
+    assert(read_config_from(tmp_c) == 0);
+    assert(acc_on(&g_acc[0]) && acc_on(&g_acc[2]) && !acc_on(&g_acc[1]) && acc_on(&g_acc[3]));
+    assert(strcmp(g_acc[2].user, "b@x") == 0 && strcmp(g_acc[3].pass, "3") == 0);
+    char nm[24];
+    acc_name(&g_acc[2], nm, sizeof(nm));
+    assert(strcmp(nm, "PostNL 2") == 0);
+    acc_name(&g_acc[3], nm, sizeof(nm));
+    assert(strcmp(nm, "DHL") == 0);
+    cf = fopen(tmp_c, "w");
+    fprintf(cf, "username=a@x\npassword=1\n");
+    fclose(cf);
+    assert(read_config_from(tmp_c) == 0);
+    assert(acc_on(&g_acc[0]) && !acc_on(&g_acc[2]) && !acc_on(&g_acc[3]));
+    unlink(tmp_c);
+
     postnl_item_t mix[2] = { d[0], r[0] }; /* d[0]=Delivered 12-08, r[0]=Open 12-10 */
     qsort(mix, 2, sizeof(mix[0]), cmp_parcel_desc);
     assert(strcmp(mix[0].barcode, "3SABCD1234567") == 0);
 
-    printf("[bench] PostNL/DHL JSON parser, state writer, and legacy import OK\n");
+    printf("[bench] PostNL/DHL JSON parser, state writer, legacy import and 4 accounts OK\n");
     return 0;
 }
 
@@ -859,8 +966,10 @@ int main(int argc, char **argv) {
     if ((!g_user[0] || !g_pass[0]) && import_legacy_settings(LEGACY_CFG_PATH, CONF_PATH) == 0) {
         read_config();
     }
-    snprintf(g_prev_user, sizeof(g_prev_user), "%s", g_user);
-    snprintf(g_prev_pass, sizeof(g_prev_pass), "%s", g_pass);
+    for (int k = 0; k < N_ACCOUNTS; k++) {
+        snprintf(g_acc[k].prev_user, sizeof(g_acc[k].prev_user), "%s", g_acc[k].user);
+        snprintf(g_acc[k].prev_pass, sizeof(g_acc[k].prev_pass), "%s", g_acc[k].pass);
+    }
 
     {
         FILE *lf = fopen(LAST_ID_PATH, "r");
@@ -875,31 +984,30 @@ int main(int argc, char **argv) {
         }
     }
 
-    fprintf(stderr, "[postnl] starting (user='%s' interval=%dm history=%dm notify=%d)\n",
-            g_user, g_interval_min, g_history_months, g_notify);
+    fprintf(stderr, "[postnl] starting (postnl='%s' '%s' dhl='%s' '%s' interval=%dm history=%dm notify=%d)\n",
+            g_acc[0].user, g_acc[2].user, g_acc[1].user, g_acc[3].user,
+            g_interval_min, g_history_months, g_notify);
 
-    if (((g_user[0] && g_pass[0]) && access(INBOX_PATH, F_OK) == 0) ||
-        ((g_dhl_user[0] && g_dhl_pass[0]) && access(DHL_PATH, F_OK) == 0)) {
-        process_inbox(0, 0);
+    {
+        int any_file = 0;
+        for (int k = 0; k < N_ACCOUNTS; k++) {
+            char path[160];
+            acc_file(&g_acc[k], path, sizeof(path));
+            if (acc_on(&g_acc[k]) && access(path, F_OK) == 0) any_file = 1;
+        }
+        if (any_file) process_inbox();
     }
 
     time_t last_poll = 0;
     time_t last_push = time(NULL);
     while (g_running) {
         int need_poll = 0;
-        int force_login = 0;
         time_t now = time(NULL);
         if (now - last_poll >= (time_t)g_interval_min * 60) need_poll = 1;
 
         struct stat st;
         if (stat(CONF_PATH, &st) == 0 && st.st_mtime != g_conf_mtime) {
             read_config();
-            if (strcmp(g_user, g_prev_user) != 0 || strcmp(g_pass, g_prev_pass) != 0) {
-                force_login = 1;
-                unlink(REFRESH_PATH);
-                snprintf(g_prev_user, sizeof(g_prev_user), "%s", g_user);
-                snprintf(g_prev_pass, sizeof(g_prev_pass), "%s", g_pass);
-            }
             need_poll = 1;
         }
         if (access(TRIG_PATH, F_OK) == 0) {
@@ -908,7 +1016,7 @@ int main(int argc, char **argv) {
             need_poll = 1;
         }
         if (need_poll) {
-            fetch_and_update(force_login);
+            fetch_and_update();
             last_poll = time(NULL);
             last_push = last_poll;
         } else if (g_tile_val[0] && now - last_push >= 30) {
