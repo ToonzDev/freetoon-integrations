@@ -350,7 +350,10 @@ static int update_topology(const char * bootstrap_ip) {
     }
 
     if (g_room_count > 0) {
-        snprintf(g_bootstrap_ip, sizeof(g_bootstrap_ip), "%s", bootstrap_ip);
+        /* the periodic refresh passes g_bootstrap_ip itself: copying a string
+         * onto itself is undefined (it could empty the address) */
+        if (bootstrap_ip != g_bootstrap_ip)
+            snprintf(g_bootstrap_ip, sizeof(g_bootstrap_ip), "%s", bootstrap_ip);
 
         char matched_ip[32] = "";
         if (g_target_zone[0]) {

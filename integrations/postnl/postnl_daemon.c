@@ -182,9 +182,12 @@ static char g_tile_sub[128] = "";
 
 static int post_to_freetoon(const char *title, const char *val,
                             const char *sub, const char *alert_txt) {
-    if (title && title[0]) snprintf(g_tile_title, sizeof(g_tile_title), "%s", title);
-    if (val)   snprintf(g_tile_val,   sizeof(g_tile_val),   "%s", val);
-    if (sub)   snprintf(g_tile_sub,   sizeof(g_tile_sub),   "%s", sub);
+    /* The 30 s re-push passes these same buffers back in: copying a string
+     * onto itself is undefined (in practice it emptied them, so the first
+     * re-push sent nothing and the re-push stopped). Copy only from others. */
+    if (title && title[0] && title != g_tile_title) snprintf(g_tile_title, sizeof(g_tile_title), "%s", title);
+    if (val && val != g_tile_val) snprintf(g_tile_val, sizeof(g_tile_val), "%s", val);
+    if (sub && sub != g_tile_sub) snprintf(g_tile_sub, sizeof(g_tile_sub), "%s", sub);
 
     int s = socket(AF_INET, SOCK_STREAM, 0);
     if (s < 0) return -1;
