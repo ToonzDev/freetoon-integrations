@@ -16,6 +16,7 @@
 #include <sys/stat.h>
 #include <pthread.h>
 #include "plugin_abi.h"
+#include "plugin_ui.h"
 
 /* Every settings field this plugin (screen_sonos.c + sonos.c) touches;
  * toonui refuses to load us if any of them moved. tr() reads `language`. */
@@ -52,6 +53,8 @@ static void close_playlist_tracks_view(void);
 static void populate_tracks_list(void);
 static void open_search_view(void);
 static void close_search_view(void);
+static void close_message_view(void);
+static void on_msg_open(lv_event_t * e);
 static void populate_search_results(void);
 static void on_search_click(lv_event_t * e);
 static void sonos_save_ui_state(void);
@@ -108,6 +111,7 @@ static void on_modal_deleted(lv_event_t * e) {
     }
     close_playlist_tracks_view();
     close_search_view();
+    close_message_view();
     s_modal = NULL;
     s_art_box = NULL;
     s_img_art = NULL;
@@ -1067,26 +1071,14 @@ static void open_search_view(void) {
     lv_obj_set_style_pad_all(s_search_modal, 0, 0);
     lv_obj_clear_flag(s_search_modal, LV_OBJ_FLAG_SCROLLABLE);
 
-    /* Header */
-    int cb_w = (DISP_HOR < 1000) ? 68 : 76;
-    int cb_h = (DISP_VER < 600) ? 46 : 52;
-    lv_obj_t * b_close = lv_btn_create(s_search_modal);
-    lv_obj_set_size(b_close, cb_w, cb_h);
-    lv_obj_align(b_close, LV_ALIGN_TOP_RIGHT, SX(-12), SY(8));
-    lv_obj_set_style_bg_color(b_close, lv_color_hex(THEME_BTN_BG), 0);
-    lv_obj_set_style_radius(b_close, 10, 0);
-    lv_obj_add_event_cb(b_close, on_search_close_click, LV_EVENT_CLICKED, NULL);
-    lv_obj_t * cl = lv_label_create(b_close);
-    lv_label_set_text(cl, LV_SYMBOL_CLOSE);
-    lv_obj_set_style_text_font(cl, SF(22), 0);
-    lv_obj_set_style_text_color(cl, lv_color_hex(THEME_TEXT_HI), 0);
-    lv_obj_center(cl);
+    /* header as ui_page (plugin_ui.h) */
+    plugin_close_button(s_search_modal, on_search_close_click, NULL);
 
     lv_obj_t * title = lv_label_create(s_search_modal);
     lv_obj_set_style_text_color(title, lv_color_hex(THEME_TEXT_HI), 0);
     lv_obj_set_style_text_font(title, SF(24), 0);
     lv_label_set_text_fmt(title, "%s Spotify", tr("Zoeken in", "Search in"));
-    lv_obj_align(title, LV_ALIGN_TOP_LEFT, SX(20), SY(14));
+    lv_obj_align(title, LV_ALIGN_TOP_LEFT, PLUGIN_TITLE_X, plugin_title_y(SF(24)));
 
     /* Search input row */
     s_ta_search = lv_textarea_create(s_search_modal);
@@ -1185,6 +1177,260 @@ static void on_search_click(lv_event_t * e) {
     open_search_view();
 }
 
+/* =========================================================================
+ * Audiobericht: type a text, a speaker reads it out loud (backlog #127)
+ * ========================================================================= */
+#define MSG_FILE      "/mnt/data/integrations/sonos/messages.txt"
+#define MSG_SAVED_MAX 8
+
+static lv_obj_t * s_msg_view = NULL;
+static lv_obj_t * s_msg_ta = NULL;
+static lv_obj_t * s_msg_status = NULL;
+static lv_obj_t * s_msg_vol_lbl = NULL;
+static lv_obj_t * s_msg_room_lbl = NULL;
+static lv_obj_t * s_msg_play = NULL;
+static lv_obj_t * s_msg_dd = NULL;
+static lv_timer_t * s_msg_timer = NULL;
+static int  s_msg_volume = 40;              /* 20 .. 100 */
+static int  s_msg_all = 0;                  /* 0: the chosen room, 1: every room */
+static char s_msg_saved[MSG_SAVED_MAX][208];
+static int  s_msg_nsaved = 0;
+static volatile int s_say_busy = 0, s_say_done = 0;
+static char s_say_text[208];
+static char s_say_result[160];
+
+static void msg_load(void) {
+    FILE * f = fopen(MSG_FILE, "r");
+    s_msg_nsaved = 0;
+    if (!f) return;
+    char line[260];
+    while (fgets(line, sizeof line, f)) {
+        line[strcspn(line, "\r\n")] = 0;
+        if (!strncmp(line, "volume=", 7)) {
+            int v = atoi(line + 7);
+            s_msg_volume = v < 20 ? 20 : v > 100 ? 100 : v;
+        } else if (!strncmp(line, "all=", 4)) {
+            s_msg_all = atoi(line + 4) ? 1 : 0;
+        } else if (!strncmp(line, "text=", 5) && line[5] && s_msg_nsaved < MSG_SAVED_MAX) {
+            snprintf(s_msg_saved[s_msg_nsaved++], sizeof s_msg_saved[0], "%.200s", line + 5);
+        }
+    }
+    fclose(f);
+}
+
+static void msg_save(void) {
+    mkdir("/mnt/data/integrations/sonos", 0755);
+    FILE * f = fopen(MSG_FILE ".tmp", "w");
+    if (!f) return;
+    fprintf(f, "volume=%d\nall=%d\n", s_msg_volume, s_msg_all);
+    for (int i = 0; i < s_msg_nsaved; i++) fprintf(f, "text=%s\n", s_msg_saved[i]);
+    if (fclose(f) == 0) rename(MSG_FILE ".tmp", MSG_FILE);
+}
+
+/* the text just played goes to the top of the list (once) */
+static void msg_remember(const char * t) {
+    char keep[MSG_SAVED_MAX][208];
+    int n = 0;
+    snprintf(keep[n++], sizeof keep[0], "%s", t);
+    for (int i = 0; i < s_msg_nsaved && n < MSG_SAVED_MAX; i++)
+        if (strcmp(s_msg_saved[i], t)) snprintf(keep[n++], sizeof keep[0], "%s", s_msg_saved[i]);
+    memcpy(s_msg_saved, keep, sizeof keep);
+    s_msg_nsaved = n;
+}
+
+static void msg_fill_dropdown(void) {
+    if (!s_msg_dd) return;
+    char opts[MSG_SAVED_MAX * 210 + 40];
+    snprintf(opts, sizeof opts, "%s", tr("Eerdere berichten...", "Earlier messages..."));
+    for (int i = 0; i < s_msg_nsaved; i++) {
+        size_t l = strlen(opts);
+        snprintf(opts + l, sizeof opts - l, "\n%s", s_msg_saved[i]);
+    }
+    lv_dropdown_set_options(s_msg_dd, opts);
+    lv_dropdown_set_selected(s_msg_dd, 0);
+}
+
+static void msg_refresh_labels(void) {
+    if (s_msg_vol_lbl) lv_label_set_text_fmt(s_msg_vol_lbl, "%s %d", tr("Volume", "Volume"), s_msg_volume);
+    if (s_msg_room_lbl) {
+        if (s_msg_all) lv_label_set_text(s_msg_room_lbl, tr("Alle ruimtes", "All rooms"));
+        else lv_label_set_text_fmt(s_msg_room_lbl, "%s", settings.sonos_zone[0] ? settings.sonos_zone : tr("Deze ruimte", "This room"));
+    }
+}
+
+static void * say_thread(void * arg) {
+    (void)arg;
+    char msg[160];
+    sonos_say(s_say_text, s_msg_volume, s_msg_all, msg, sizeof msg);
+    snprintf(s_say_result, sizeof s_say_result, "%s", msg);
+    s_say_done = 1;
+    s_say_busy = 0;
+    return NULL;
+}
+
+static void msg_play(void) {
+    if (!s_msg_ta || s_say_busy) return;
+    const char * t = lv_textarea_get_text(s_msg_ta);
+    while (*t == ' ') t++;
+    if (!*t) {
+        lv_label_set_text(s_msg_status, tr("Typ eerst een bericht", "Type a message first"));
+        return;
+    }
+    snprintf(s_say_text, sizeof s_say_text, "%.200s", t);
+    msg_remember(s_say_text);
+    msg_save();
+    msg_fill_dropdown();
+    s_say_busy = 1;
+    s_say_done = 0;
+    lv_label_set_text(s_msg_status, tr("Bezig met afspelen...", "Playing..."));
+    lv_obj_add_state(s_msg_play, LV_STATE_DISABLED);
+    pthread_t tid;
+    if (pthread_create(&tid, NULL, say_thread, NULL) == 0) pthread_detach(tid);
+    else { s_say_busy = 0; lv_obj_clear_state(s_msg_play, LV_STATE_DISABLED); }
+}
+
+static void msg_timer_cb(lv_timer_t * t) {
+    (void)t;
+    if (!s_say_done || !s_msg_status) return;
+    s_say_done = 0;
+    lv_label_set_text(s_msg_status, s_say_result);
+    if (s_msg_play) lv_obj_clear_state(s_msg_play, LV_STATE_DISABLED);
+}
+
+static void close_message_view(void) {
+    if (s_msg_timer) { lv_timer_del(s_msg_timer); s_msg_timer = NULL; }
+    if (s_msg_view) lv_obj_del(s_msg_view);
+    s_msg_view = s_msg_ta = s_msg_status = s_msg_vol_lbl = s_msg_room_lbl = s_msg_play = s_msg_dd = NULL;
+}
+
+static void on_msg_close(lv_event_t * e) { (void)e; close_message_view(); }
+static void on_msg_play(lv_event_t * e)  { (void)e; msg_play(); }
+
+static void on_msg_kb(lv_event_t * e) {
+    if (lv_event_get_code(e) == LV_EVENT_READY) msg_play();
+}
+
+static void on_msg_vol(lv_event_t * e) {
+    int d = (int)(intptr_t)lv_event_get_user_data(e);
+    s_msg_volume += d;
+    if (s_msg_volume < 20) s_msg_volume = 20;
+    if (s_msg_volume > 100) s_msg_volume = 100;
+    msg_save();
+    msg_refresh_labels();
+}
+
+static void on_msg_room(lv_event_t * e) {
+    (void)e;
+    s_msg_all = !s_msg_all;
+    msg_save();
+    msg_refresh_labels();
+}
+
+static void on_msg_pick(lv_event_t * e) {
+    int i = (int)lv_dropdown_get_selected(lv_event_get_target(e)) - 1;
+    if (i >= 0 && i < s_msg_nsaved && s_msg_ta) lv_textarea_set_text(s_msg_ta, s_msg_saved[i]);
+}
+
+static lv_obj_t * msg_btn(lv_obj_t * par, const char * txt, lv_coord_t w, lv_coord_t h, uint32_t bg, lv_event_cb_t cb, void * ud) {
+    lv_obj_t * b = lv_btn_create(par);
+    lv_obj_set_size(b, w, h);
+    lv_obj_set_style_bg_color(b, lv_color_hex(bg), 0);
+    lv_obj_set_style_radius(b, 10, 0);
+    lv_obj_set_style_shadow_width(b, 0, 0);
+    lv_obj_set_style_bg_opa(b, LV_OPA_40, LV_STATE_DISABLED);
+    lv_obj_add_event_cb(b, cb, LV_EVENT_CLICKED, ud);
+    lv_obj_t * l = lv_label_create(b);
+    lv_label_set_text(l, txt);
+    lv_obj_set_style_text_font(l, SF(18), 0);
+    lv_obj_set_style_text_color(l, lv_color_hex(bg == THEME_BTN_BG ? THEME_TEXT_HI : 0xffffff), 0);
+    lv_obj_center(l);
+    return b;
+}
+
+static void on_msg_open(lv_event_t * e) {
+    (void)e;
+    if (s_msg_view) return;
+    msg_load();
+    s_msg_view = lv_obj_create(lv_layer_top());
+    lv_obj_set_size(s_msg_view, LV_HOR_RES, LV_VER_RES);
+    lv_obj_set_pos(s_msg_view, 0, 0);
+    lv_obj_set_style_bg_color(s_msg_view, lv_color_hex(THEME_BG), 0);
+    lv_obj_set_style_border_width(s_msg_view, 0, 0);
+    lv_obj_set_style_radius(s_msg_view, 0, 0);
+    lv_obj_set_style_pad_all(s_msg_view, 0, 0);
+    lv_obj_clear_flag(s_msg_view, LV_OBJ_FLAG_SCROLLABLE);
+
+    /* header as ui_page (plugin_ui.h) */
+    plugin_close_button(s_msg_view, on_msg_close, NULL);
+    lv_obj_t * title = lv_label_create(s_msg_view);
+    lv_obj_set_style_text_color(title, lv_color_hex(THEME_TEXT_HI), 0);
+    lv_obj_set_style_text_font(title, SF(24), 0);
+    lv_label_set_text(title, tr("Audiobericht", "Spoken message"));
+    lv_obj_align(title, LV_ALIGN_TOP_LEFT, PLUGIN_TITLE_X, plugin_title_y(SF(24)));
+
+    lv_coord_t x = PLUGIN_TITLE_X, y = plugin_content_y(), w = LV_HOR_RES - 2 * PLUGIN_TITLE_X;
+    lv_coord_t h = plugin_btn_h(), gap = SX(10);
+    lv_coord_t play_w = SX(170);
+
+    /* the text and the play button */
+    s_msg_ta = lv_textarea_create(s_msg_view);
+    lv_textarea_set_one_line(s_msg_ta, true);
+    lv_textarea_set_max_length(s_msg_ta, 200);
+    lv_textarea_set_placeholder_text(s_msg_ta, tr("Wat moet de speaker zeggen?", "What should the speaker say?"));
+    lv_obj_set_style_text_font(s_msg_ta, SF(18), 0);
+    lv_obj_set_style_bg_color(s_msg_ta, lv_color_hex(THEME_CARD_BG), 0);
+    lv_obj_set_style_text_color(s_msg_ta, lv_color_hex(THEME_TEXT_HI), 0);
+    lv_obj_set_style_border_color(s_msg_ta, lv_color_hex(THEME_BORDER), 0);
+    lv_obj_set_size(s_msg_ta, w - play_w - gap, h);
+    lv_obj_set_pos(s_msg_ta, x, y);
+    s_msg_play = msg_btn(s_msg_view, tr("Afspelen", "Play"), play_w, h, 0x2563eb, on_msg_play, NULL);
+    lv_obj_set_pos(s_msg_play, x + w - play_w, y);
+
+    /* room, volume, earlier messages */
+    y += h + SY(10);
+    lv_obj_t * room = msg_btn(s_msg_view, "", SX(210), h, THEME_BTN_BG, on_msg_room, NULL);
+    lv_obj_set_pos(room, x, y);
+    s_msg_room_lbl = lv_obj_get_child(room, 0);
+    lv_obj_t * vm = msg_btn(s_msg_view, "-", SX(56), h, THEME_BTN_BG, on_msg_vol, (void *)(intptr_t)-5);
+    lv_obj_set_pos(vm, x + SX(210) + gap, y);
+    s_msg_vol_lbl = lv_label_create(s_msg_view);
+    lv_obj_set_style_text_font(s_msg_vol_lbl, SF(18), 0);
+    lv_obj_set_style_text_color(s_msg_vol_lbl, lv_color_hex(THEME_TEXT_HI), 0);
+    lv_obj_set_width(s_msg_vol_lbl, SX(120));
+    lv_obj_set_style_text_align(s_msg_vol_lbl, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_pos(s_msg_vol_lbl, x + SX(210) + gap + SX(56), y + (h - lv_font_get_line_height(SF(18))) / 2);
+    lv_obj_t * vp = msg_btn(s_msg_view, "+", SX(56), h, THEME_BTN_BG, on_msg_vol, (void *)(intptr_t)5);
+    lv_obj_set_pos(vp, x + SX(210) + gap + SX(56) + SX(120), y);
+    lv_coord_t dx = x + SX(210) + gap + 2 * SX(56) + SX(120) + gap;
+    s_msg_dd = lv_dropdown_create(s_msg_view);
+    lv_obj_set_style_text_font(s_msg_dd, SF(16), 0);
+    lv_obj_set_size(s_msg_dd, x + w - dx, h);
+    lv_obj_set_pos(s_msg_dd, dx, y);
+    lv_obj_add_event_cb(s_msg_dd, on_msg_pick, LV_EVENT_VALUE_CHANGED, NULL);
+    msg_fill_dropdown();
+
+    /* status line */
+    y += h + SY(8);
+    s_msg_status = lv_label_create(s_msg_view);
+    lv_obj_set_style_text_font(s_msg_status, SF(16), 0);
+    lv_obj_set_style_text_color(s_msg_status, lv_color_hex(THEME_TEXT_DIM), 0);
+    lv_label_set_long_mode(s_msg_status, LV_LABEL_LONG_DOT);
+    lv_obj_set_width(s_msg_status, w);
+    lv_obj_set_pos(s_msg_status, x, y);
+    lv_label_set_text(s_msg_status, tr("Speelt over de muziek heen; daarna gaat de muziek verder. Werkt met S2-speakers.",
+                                       "Plays over the music, which then goes on. Works with S2 speakers."));
+
+    lv_obj_t * kb = lv_keyboard_create(s_msg_view);
+    lv_obj_set_size(kb, LV_HOR_RES, LV_VER_RES - (y + lv_font_get_line_height(SF(16)) + SY(10)));
+    lv_obj_align(kb, LV_ALIGN_BOTTOM_MID, 0, 0);
+    lv_keyboard_set_mode(kb, LV_KEYBOARD_MODE_TEXT_LOWER);
+    lv_keyboard_set_textarea(kb, s_msg_ta);
+    lv_obj_add_event_cb(kb, on_msg_kb, LV_EVENT_READY, NULL);
+
+    msg_refresh_labels();
+    s_msg_timer = lv_timer_create(msg_timer_cb, 200, NULL);
+}
+
 lv_obj_t * screen_create(void) {
     if (s_modal) lv_obj_del(s_modal);
 
@@ -1208,7 +1454,7 @@ lv_obj_t * screen_create(void) {
     lv_obj_set_style_text_color(title, lv_color_hex(THEME_TEXT_HI), 0);
     lv_obj_set_style_text_font(title, SF(28), 0);
     lv_label_set_text(title, "Sonos");
-    lv_obj_align(title, LV_ALIGN_TOP_LEFT, SX(24), SY(16));
+    lv_obj_align(title, LV_ALIGN_TOP_LEFT, PLUGIN_TITLE_X, plugin_title_y(SF(28)));
 
     /* Room selector dropdown */
     char rooms[SONOS_MAX_ZONES][48];
@@ -1229,8 +1475,8 @@ lv_obj_t * screen_create(void) {
     }
 
     s_dd_zone = lv_dropdown_create(s_modal);
-    lv_obj_set_size(s_dd_zone, SX(240), SY(48));
-    lv_obj_align(s_dd_zone, LV_ALIGN_TOP_LEFT, SX(140), SY(12));
+    lv_obj_set_size(s_dd_zone, SX(240), plugin_btn_h());
+    lv_obj_align(s_dd_zone, LV_ALIGN_TOP_LEFT, SX(140), plugin_row_top());
     lv_obj_set_style_text_font(s_dd_zone, SF(18), 0);
     lv_dropdown_set_options(s_dd_zone, opts);
     lv_dropdown_set_selected(s_dd_zone, sel_idx);
@@ -1238,8 +1484,8 @@ lv_obj_t * screen_create(void) {
 
     /* Refresh button to the right of room dropdown */
     lv_obj_t * b_refresh = lv_btn_create(s_modal);
-    lv_obj_set_size(b_refresh, SX(50), SY(48));
-    lv_obj_align(b_refresh, LV_ALIGN_TOP_LEFT, SX(388), SY(12));
+    lv_obj_set_size(b_refresh, SX(50), plugin_btn_h());
+    lv_obj_align(b_refresh, LV_ALIGN_TOP_LEFT, SX(388), plugin_row_top());
     lv_obj_set_style_bg_color(b_refresh, lv_color_hex(THEME_BTN_BG), 0);
     lv_obj_set_style_radius(b_refresh, 10, 0);
     lv_obj_set_ext_click_area(b_refresh, 15);
@@ -1254,40 +1500,15 @@ lv_obj_t * screen_create(void) {
     s_lbl_zone_msg = lv_label_create(s_modal);
     lv_obj_set_style_text_font(s_lbl_zone_msg, SF(16), 0);
     lv_obj_set_style_text_color(s_lbl_zone_msg, lv_color_hex(THEME_ACCENT_BLUE), 0);
-    lv_obj_align(s_lbl_zone_msg, LV_ALIGN_TOP_LEFT, SX(448), SY(26));
+    lv_obj_align(s_lbl_zone_msg, LV_ALIGN_TOP_LEFT, SX(448), plugin_title_y(SF(16)));
     lv_obj_add_flag(s_lbl_zone_msg, LV_OBJ_FLAG_HIDDEN);
 
-    /* Close button */
-    int cb_w = (DISP_HOR < 1000) ? 68 : 76;
-    int cb_h = (DISP_VER < 600) ? 46 : 52;
-    lv_obj_t * b_close = lv_btn_create(s_modal);
-    lv_obj_set_size(b_close, cb_w, cb_h);
-    lv_obj_align(b_close, LV_ALIGN_TOP_RIGHT, SX(-12), SY(8));
-    lv_obj_set_style_bg_color(b_close, lv_color_hex(THEME_BTN_BG), 0);
-    lv_obj_set_style_radius(b_close, 10, 0);
-    lv_obj_set_ext_click_area(b_close, 30);
-    lv_obj_add_event_cb(b_close, on_close_click, LV_EVENT_CLICKED, NULL);
-    lv_obj_t * cl = lv_label_create(b_close);
-    lv_label_set_text(cl, LV_SYMBOL_CLOSE);
-    lv_obj_set_style_text_font(cl, SF(22), 0);
-    lv_obj_set_style_text_color(cl, lv_color_hex(THEME_TEXT_HI), 0);
-    lv_obj_center(cl);
-
-    /* Search button (if Spotify configured) */
-    if (s_spot_cfg.configured || s_spot_cfg.user_count > 0) {
-        lv_obj_t * b_search = lv_btn_create(s_modal);
-        lv_obj_set_size(b_search, cb_w, cb_h);
-        lv_obj_align(b_search, LV_ALIGN_TOP_RIGHT, SX(-12) - cb_w - SX(10), SY(8));
-        lv_obj_set_style_bg_color(b_search, lv_color_hex(THEME_BTN_BG), 0);
-        lv_obj_set_style_radius(b_search, 10, 0);
-        lv_obj_set_ext_click_area(b_search, 25);
-        lv_obj_add_event_cb(b_search, on_search_click, LV_EVENT_CLICKED, NULL);
-        lv_obj_t * sch = lv_label_create(b_search);
-        lv_label_set_text(sch, tr("Zoek", "Search"));
-        lv_obj_set_style_text_font(sch, SF(17), 0);
-        lv_obj_set_style_text_color(sch, lv_color_hex(THEME_TEXT_HI), 0);
-        lv_obj_center(sch);
-    }
+    /* header as ui_page (plugin_ui.h): X top right, Zoek (Spotify) left of it */
+    plugin_hdr_t hdr;
+    plugin_close_button(s_modal, on_close_click, &hdr);
+    plugin_header_add(s_modal, &hdr, tr("Bericht", "Message"), on_msg_open, NULL);   /* Audiobericht (#127) */
+    if (s_spot_cfg.configured || s_spot_cfg.user_count > 0)
+        plugin_header_add(s_modal, &hdr, tr("Zoek", "Search"), on_search_click, NULL);
 
     /* --- Left Card: Now Playing --- */
     lv_obj_t * card_left = lv_obj_create(s_modal);

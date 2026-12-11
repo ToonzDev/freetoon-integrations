@@ -10,6 +10,7 @@
 #include "settings.h"
 #include "theme.h"
 #include "plugin_abi.h"
+#include "plugin_ui.h"
 #include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -350,36 +351,22 @@ lv_obj_t * screen_create(void) {
     lv_obj_set_style_radius(s_modal, 0, 0);
     lv_obj_clear_flag(s_modal, LV_OBJ_FLAG_SCROLLABLE);
 
-    int x_w = (LV_VER_RES < 600) ? 52 : 60;
-    int x_h = (LV_VER_RES < 600) ? 38 : 44;
-
-    lv_obj_t *b_close = lv_btn_create(s_modal);
-    lv_obj_set_size(b_close, x_w, x_h);
-    lv_obj_align(b_close, LV_ALIGN_TOP_RIGHT, SX(-12), SY(8));
-    lv_obj_set_style_bg_color(b_close, lv_color_hex(THEME_BTN_BG), 0);
-    lv_obj_add_event_cb(b_close, on_close_click, LV_EVENT_CLICKED, NULL);
-    lv_obj_t *lc = lv_label_create(b_close);
-    lv_label_set_text(lc, LV_SYMBOL_CLOSE);
-    lv_obj_center(lc);
-
-    lv_obj_t *b_ref = lv_btn_create(s_modal);
-    lv_obj_set_size(b_ref, x_w, x_h);
-    lv_obj_align(b_ref, LV_ALIGN_TOP_RIGHT, SX(-12) - x_w - SX(8), SY(8));
-    lv_obj_set_style_bg_color(b_ref, lv_color_hex(THEME_BTN_BG), 0);
-    lv_obj_add_event_cb(b_ref, on_refresh_click, LV_EVENT_CLICKED, NULL);
-    lv_obj_t *lr = lv_label_create(b_ref);
-    lv_label_set_text(lr, LV_SYMBOL_REFRESH);
-    lv_obj_center(lr);
+    /* header as ui_page (plugin_ui.h): X top right, buttons left of it */
+    plugin_hdr_t hdr;
+    plugin_close_button(s_modal, on_close_click, &hdr);
+    plugin_header_add(s_modal, &hdr, LV_SYMBOL_REFRESH, on_refresh_click, NULL);
 
     lv_obj_t *title = lv_label_create(s_modal);
     lv_label_set_text(title, "NL-Alert");
     lv_obj_set_style_text_font(title, SF(24), 0);
     lv_obj_set_style_text_color(title, lv_color_hex(THEME_TEXT_HI), 0);
-    lv_obj_set_pos(title, SX(16), SY(12));
+    lv_obj_set_pos(title, PLUGIN_TITLE_X, plugin_title_y(SF(24)));
 
     s_badge = lv_obj_create(s_modal);
     lv_obj_set_size(s_badge, SX(220), SY(32));
-    lv_obj_set_pos(s_badge, SX(140), SY(12));
+    /* right after the title (its x moved with the standard header) */
+    lv_obj_set_pos(s_badge, PLUGIN_TITLE_X + lv_txt_get_width("NL-Alert", 8, SF(24), 0, LV_TEXT_FLAG_NONE) + SX(16),
+                   plugin_row_top() + (plugin_btn_h() - SY(32)) / 2);
     lv_obj_set_style_radius(s_badge, 16, 0);
     lv_obj_set_style_border_width(s_badge, 0, 0);
     lv_obj_clear_flag(s_badge, LV_OBJ_FLAG_SCROLLABLE);

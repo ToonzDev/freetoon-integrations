@@ -19,6 +19,7 @@
 #include "settings.h"
 #include "theme.h"
 #include "plugin_abi.h"
+#include "plugin_ui.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -952,41 +953,19 @@ lv_obj_t * screen_create(void) {
     lv_obj_clear_flag(s_modal, LV_OBJ_FLAG_SCROLLABLE);
 
     /* Close & Refresh buttons in top-right corner (large touch targets matching FreeToon modal style) */
-    int x_w = (LV_VER_RES < 600) ? 60 : 70;
-    int x_h = (LV_VER_RES < 600) ? 44 : 50;
-
-    lv_obj_t * b_close = lv_btn_create(s_modal);
-    lv_obj_set_size(b_close, x_w, x_h);
-    lv_obj_align(b_close, LV_ALIGN_TOP_RIGHT, SX(-12), SY(8));
+    /* header as ui_page (plugin_ui.h), in the black teletext colour */
+    plugin_hdr_t hdr;
+    lv_obj_t * b_close = plugin_close_button(s_modal, on_close_click, &hdr);
+    lv_obj_t * b_ref = plugin_header_add(s_modal, &hdr, LV_SYMBOL_REFRESH, on_refresh_click, NULL);
     lv_obj_set_style_bg_color(b_close, lv_color_hex(0x28282b), 0);
-    lv_obj_set_style_radius(b_close, 10, 0);
-    lv_obj_set_ext_click_area(b_close, 20);
-    lv_obj_add_event_cb(b_close, on_close_click, LV_EVENT_CLICKED, NULL);
-
-    lv_obj_t * lbl_close = lv_label_create(b_close);
-    lv_label_set_text(lbl_close, LV_SYMBOL_CLOSE);
-    lv_obj_set_style_text_font(lbl_close, SF(22), 0);
-    lv_obj_center(lbl_close);
-
-    lv_obj_t * b_ref = lv_btn_create(s_modal);
-    lv_obj_set_size(b_ref, x_w - SX(6), x_h);
-    lv_obj_align(b_ref, LV_ALIGN_TOP_RIGHT, SX(-12) - x_w - SX(8), SY(8));
     lv_obj_set_style_bg_color(b_ref, lv_color_hex(0x28282b), 0);
-    lv_obj_set_style_radius(b_ref, 10, 0);
-    lv_obj_set_ext_click_area(b_ref, 20);
-    lv_obj_add_event_cb(b_ref, on_refresh_click, LV_EVENT_CLICKED, NULL);
-
-    lv_obj_t * lbl_ref = lv_label_create(b_ref);
-    lv_label_set_text(lbl_ref, LV_SYMBOL_REFRESH);
-    lv_obj_set_style_text_font(lbl_ref, SF(20), 0);
-    lv_obj_center(lbl_ref);
 
     /* --- Left Panel: CRT Teletext Content Box --- */
     int ft_h = (LV_VER_RES < 600) ? 26 : 32;
     int ft_gap_y = SY(4);
     int total_screen_h = content_h + ft_gap_y + ft_h;
     int top_y = LV_VER_RES - total_screen_h - SY(10);
-    if (top_y < SY(56)) top_y = SY(56);
+    if (top_y < plugin_content_y()) top_y = plugin_content_y();   /* below the header row */
     int left_x = SX(12);
 
     s_content_box = lv_obj_create(s_modal);

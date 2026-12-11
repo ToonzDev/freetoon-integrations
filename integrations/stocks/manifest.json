@@ -1,7 +1,7 @@
 {
   "id": "stocks",
   "name": "AEX & Aandelen",
-  "version": "1.0.5",
+  "version": "1.0.6",
   "binary": "freetoon-app-stocks",
   "args": [],
   "service_id": "stocks",

@@ -17,15 +17,15 @@
     {
       "id": "stocks",
       "name": "AEX & Aandelen",
-      "version": "1.0.5",
+      "version": "1.0.6",
       "description": "Actuele koersen van AEX en aandelen met grafiek en aandeelselectie.",
       "url": "https://raw.githubusercontent.com/ToonzDev/freetoon-integrations/main/packages/stocks.tgz"
     },
     {
       "id": "sonos",
       "name": "Sonos Player",
-      "version": "1.0.10",
-      "description": "Native Sonos UPnP / SOAP controller met favorieten, radio en volume.",
+      "version": "1.1.0",
+      "description": "Native Sonos UPnP / SOAP controller met favorieten, radio en volume, en Audiobericht: een speaker leest een getypte tekst voor (S2-speakers).",
       "url": "https://raw.githubusercontent.com/ToonzDev/freetoon-integrations/main/packages/sonos.tgz"
     },
     {
@@ -59,7 +59,7 @@
     {
       "id": "teletekst",
       "name": "NOS Teletekst",
-      "version": "1.0.6",
+      "version": "1.0.7",
       "description": "Actueel nieuws, sport, weer en verkeer via NOS Teletekst.",
       "url": "https://raw.githubusercontent.com/ToonzDev/freetoon-integrations/main/packages/teletekst.tgz"
     },
@@ -81,35 +81,35 @@
     {
       "id": "verkeer",
       "name": "Verkeer",
-      "version": "0.1.1",
+      "version": "0.1.2",
       "description": "Actuele files en afsluitingen in Nederland (NDW open data), met je eigen wegen bovenaan.",
       "url": "https://raw.githubusercontent.com/ToonzDev/freetoon-integrations/main/packages/verkeer.tgz"
     },
     {
       "id": "nlalert",
       "name": "NL-Alert",
-      "version": "1.0.2",
+      "version": "1.0.3",
       "description": "Actuele NL-Alert meldingen uit de officiele Public Warning API, met regiofiltering op basis van coordinaten.",
       "url": "https://raw.githubusercontent.com/ToonzDev/freetoon-integrations/main/packages/nlalert.tgz"
     },
     {
       "id": "daikin",
       "name": "Daikin Airco",
-      "version": "1.0.3",
+      "version": "1.0.4",
       "description": "Bedien en monitor tot 4 Daikin airco-units via de lokale WiFi API (aan/uit, modus, temperatuur, ventilator en swing).",
       "url": "https://raw.githubusercontent.com/ToonzDev/freetoon-integrations/main/packages/daikin.tgz"
     },
     {
       "id": "p2000",
       "name": "P2000 Meldingen",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "description": "Actuele 112/P2000 hulpdiensten-meldingen per gemeente of landelijk (via Sirenes.app / Alarmeringen.nl RSS).",
       "url": "https://raw.githubusercontent.com/ToonzDev/freetoon-integrations/main/packages/p2000.tgz"
     },
     {
       "id": "postnl",
       "name": "PostNL & DHL Pakketten",
-      "version": "1.2.0",
+      "version": "1.2.1",
       "description": "Volg inkomende en verstuurde PostNL- en inkomende DHL-pakketten via uw Mijn PostNL- en Mijn DHL-accounts (van elk maximaal twee, in te stellen op de webpagina :10081/postnl), inclusief bezorgtijdvak en meldingen.",
       "url": "https://raw.githubusercontent.com/ToonzDev/freetoon-integrations/main/packages/postnl.tgz",
       "min_toonui": "1.0.34"
@@ -117,7 +117,7 @@
     {
       "id": "boardgames",
       "name": "Bordspellen",
-      "version": "2.0.0",
+      "version": "2.0.1",
       "description": "Dammen, schaken, vier op een rij en reversi: tegen Toon, met z'n tweeen op het scherm, tegen een andere Toon of online via de server (ook willekeurige tegenstanders en meespelen op je telefoon).",
       "url": "https://raw.githubusercontent.com/ToonzDev/freetoon-integrations/main/packages/boardgames.tgz",
       "min_toonui": "1.0.22"

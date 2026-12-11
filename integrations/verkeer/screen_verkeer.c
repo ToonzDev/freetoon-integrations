@@ -14,6 +14,7 @@
 #include "settings.h"
 #include "theme.h"
 #include "plugin_abi.h"
+#include "plugin_ui.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -339,23 +340,8 @@ static void on_deleted(lv_event_t * e) {
     s_mtime = 0;
 }
 
-static lv_obj_t * top_btn(const char * txt, int w, int right) {
-    int h = LV_VER_RES < 600 ? 38 : 44;
-    lv_obj_t * b = lv_btn_create(s_scr);
-    lv_obj_set_size(b, w, h);
-    lv_obj_align(b, LV_ALIGN_TOP_RIGHT, -right, SY(8));
-    lv_obj_set_style_bg_color(b, lv_color_hex(THEME_BTN_BG), 0);
-    lv_obj_set_style_radius(b, 10, 0);
-    lv_obj_t * l = lv_label_create(b);
-    lv_label_set_text(l, txt);
-    lv_obj_set_style_text_font(l, SF(18), 0);
-    lv_obj_set_style_text_color(l, lv_color_hex(THEME_TEXT_HI), 0);
-    lv_obj_center(l);
-    return b;
-}
 
 lv_obj_t * screen_create(void) {
-    int is_t1 = LV_VER_RES < 600;
     s_scr = lv_obj_create(NULL);
     lv_obj_add_event_cb(s_scr, on_deleted, LV_EVENT_DELETE, NULL);
     lv_obj_set_style_bg_color(s_scr, lv_color_hex(THEME_BG), 0);
@@ -365,23 +351,23 @@ lv_obj_t * screen_create(void) {
     lv_obj_set_style_text_font(t, SF(28), 0);
     lv_obj_set_style_text_color(t, lv_color_hex(THEME_TEXT_HI), 0);
     lv_label_set_text(t, "Verkeer");
-    lv_obj_set_pos(t, SX(16), SY(8));
+    lv_obj_set_pos(t, PLUGIN_TITLE_X, plugin_title_y(SF(28)));
 
     s_sub = lv_label_create(s_scr);
     lv_obj_set_style_text_font(s_sub, SF(16), 0);
     lv_obj_set_style_text_color(s_sub, lv_color_hex(THEME_TEXT_DIM), 0);
     lv_label_set_long_mode(s_sub, LV_LABEL_LONG_DOT);
-    lv_obj_set_size(s_sub, LV_HOR_RES - SX(32), lv_font_get_line_height(SF(16)));
+    lv_obj_set_size(s_sub, LV_HOR_RES - PLUGIN_TITLE_X - SX(16), lv_font_get_line_height(SF(16)));
     lv_label_set_text(s_sub, "");
-    lv_obj_set_pos(s_sub, SX(16), is_t1 ? 46 : SY(52));
+    /* under the header row (it used to run under the buttons) */
+    lv_obj_set_pos(s_sub, PLUGIN_TITLE_X, plugin_content_y());
 
-    int xw = is_t1 ? 52 : 60;
-    lv_obj_t * x = top_btn(LV_SYMBOL_CLOSE, xw, SX(12));
-    lv_obj_add_event_cb(x, on_close, LV_EVENT_CLICKED, NULL);
-    lv_obj_t * w = top_btn("Wegen", is_t1 ? 100 : SX(120), SX(12) + xw + SX(10));
-    lv_obj_add_event_cb(w, on_roads, LV_EVENT_CLICKED, NULL);
+    /* header as ui_page (plugin_ui.h): X top right, "Wegen" left of it */
+    plugin_hdr_t hdr;
+    plugin_close_button(s_scr, on_close, &hdr);
+    plugin_header_add(s_scr, &hdr, "Wegen", on_roads, NULL);
 
-    int ly = is_t1 ? 70 : SY(80);
+    int ly = plugin_content_y() + lv_font_get_line_height(SF(16)) + SY(6);
     s_list = lv_obj_create(s_scr);
     lv_obj_set_size(s_list, LV_HOR_RES - 20, LV_VER_RES - ly - 6);
     lv_obj_set_pos(s_list, 10, ly);

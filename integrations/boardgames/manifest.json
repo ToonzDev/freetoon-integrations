@@ -1,7 +1,7 @@
 {
   "id": "boardgames",
   "name": "Bordspellen",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "binary": "freetoon-app-boardgames",
   "args": [],
   "service_id": "boardgames",

@@ -23,6 +23,7 @@
 #include "settings.h"
 #include "theme.h"
 #include "plugin_abi.h"
+#include "plugin_ui.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1064,41 +1065,17 @@ lv_obj_t * screen_create(void) {
     /* ================================================================= */
     /* ROW 1: Header (Title, Price, Change Badge, Refresh, Close)        */
     /* ================================================================= */
-    int x_w = (LV_VER_RES < 600) ? 52 : 60;
-    int x_h = (LV_VER_RES < 600) ? 38 : 44;
-
-    /* Close Button */
-    lv_obj_t * b_close = lv_btn_create(s_modal);
-    lv_obj_set_size(b_close, x_w, x_h);
-    lv_obj_align(b_close, LV_ALIGN_TOP_RIGHT, SX(-12), SY(8));
-    lv_obj_set_style_bg_color(b_close, lv_color_hex(THEME_BTN_BG), 0);
-    lv_obj_set_style_radius(b_close, 10, 0);
-    lv_obj_add_event_cb(b_close, on_close_click, LV_EVENT_CLICKED, NULL);
-
-    lv_obj_t * lbl_close = lv_label_create(b_close);
-    lv_label_set_text(lbl_close, LV_SYMBOL_CLOSE);
-    lv_obj_set_style_text_font(lbl_close, SF(18), 0);
-    lv_obj_center(lbl_close);
-
-    /* Refresh Button */
-    lv_obj_t * b_ref = lv_btn_create(s_modal);
-    lv_obj_set_size(b_ref, x_w, x_h);
-    lv_obj_align(b_ref, LV_ALIGN_TOP_RIGHT, SX(-12) - x_w - SX(8), SY(8));
-    lv_obj_set_style_bg_color(b_ref, lv_color_hex(THEME_BTN_BG), 0);
-    lv_obj_set_style_radius(b_ref, 10, 0);
-    lv_obj_add_event_cb(b_ref, on_refresh_click, LV_EVENT_CLICKED, NULL);
-
-    lv_obj_t * lbl_ref = lv_label_create(b_ref);
-    lv_label_set_text(lbl_ref, LV_SYMBOL_REFRESH);
-    lv_obj_set_style_text_font(lbl_ref, SF(16), 0);
-    lv_obj_center(lbl_ref);
+    /* header as ui_page (plugin_ui.h): X top right, refresh left of it */
+    plugin_hdr_t hdr;
+    plugin_close_button(s_modal, on_close_click, &hdr);
+    plugin_header_add(s_modal, &hdr, LV_SYMBOL_REFRESH, on_refresh_click, NULL);
 
     /* Stock Name / Symbol */
     s_lbl_title = lv_label_create(s_modal);
     lv_label_set_text(s_lbl_title, s_cur_name);
     lv_obj_set_style_text_font(s_lbl_title, SF(20), 0);
     lv_obj_set_style_text_color(s_lbl_title, lv_color_hex(THEME_TEXT_HI), 0);
-    lv_obj_set_pos(s_lbl_title, SX(16), SY(8));
+    lv_obj_set_pos(s_lbl_title, PLUGIN_TITLE_X, SY(8));
 
     /* Current Price Label */
     s_lbl_price = lv_label_create(s_modal);
@@ -1106,7 +1083,7 @@ lv_obj_t * screen_create(void) {
     const lv_font_t * pf = (LV_VER_RES < 600) ? SF(28) : SF(34);
     lv_obj_set_style_text_font(s_lbl_price, pf, 0);
     lv_obj_set_style_text_color(s_lbl_price, lv_color_hex(THEME_TEXT_HI), 0);
-    lv_obj_set_pos(s_lbl_price, SX(16), SY(32));
+    lv_obj_set_pos(s_lbl_price, PLUGIN_TITLE_X, SY(32));
 
     /* Change Badge Pill */
     s_badge_chg = lv_obj_create(s_modal);

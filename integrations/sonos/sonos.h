@@ -56,6 +56,13 @@ void sonos_set_volume(int vol);
 void sonos_set_zone(const char * zone);
 void sonos_request_refresh(void);     /* immediate wake poll */
 
+/* Audiobericht: the room's speaker (all_rooms: every room) reads `text` out
+ * loud over what is playing, at `volume` (0: the speaker's own); at most 200
+ * characters. Blocks up to ~8 s per room (call it from a worker thread).
+ * Returns the number of rooms that took it, -1 when there was nothing to do;
+ * a line for the screen in msg. Needs S2 speakers (local API, port 1443). */
+int  sonos_say(const char * text, int volume, int all_rooms, char * msg, size_t msgn);
+
 #define SONOS_MAX_ITEMS 48
 #define SONOS_MAX_TRACKS 100
 

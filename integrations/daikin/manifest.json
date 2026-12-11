@@ -1,7 +1,7 @@
 {
   "id": "daikin",
   "name": "Daikin Airco",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "binary": "freetoon-app-daikin",
   "args": [],
   "service_id": "daikin",

@@ -1,7 +1,7 @@
 {
   "id": "p2000",
   "name": "P2000 Meldingen",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "binary": "freetoon-app-p2000",
   "args": [],
   "service_id": "p2000",

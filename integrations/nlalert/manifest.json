@@ -1,7 +1,7 @@
 {
   "id": "nlalert",
   "name": "NL-Alert",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "binary": "freetoon-app-nlalert",
   "args": [],
   "service_id": "nlalert",

@@ -2623,3 +2623,108 @@ int sonos_spotify_search(const char * query, sonos_search_result_t * result) {
     free(resp);
     return result->track_count + result->album_count + result->playlist_count;
 }
+
+/* =========================================================================
+ * Audiobericht: a speaker reads a text out loud (backlog #127)
+ *
+ * Through the speaker's own local API (S2 speakers, port 1443, the API Home
+ * Assistant's "announce" uses): POST /api/v1/players/<player id>/audioClip
+ * plays a sound OVER what is playing, at its own volume, and the music then
+ * simply goes on. The player id is the room coordinator's UUID (RINCON_...),
+ * which the topology above already holds. The speech is an MP3 the speaker
+ * fetches itself from Google Translate's text-to-speech (free, no key, Dutch
+ * or English, at most 200 characters). The fixed API key is the public one
+ * Sonos uses for local control (Home Assistant's sonos-websocket).
+ * ========================================================================= */
+
+#define SONOS_LOCAL_API_KEY "123e4567-e89b-12d3-a456-426655440000"
+
+static void say_url_encode(const char * in, char * out, size_t n) {
+    static const char hex[] = "0123456789ABCDEF";
+    size_t o = 0;
+    for (const unsigned char * p = (const unsigned char *)in; *p && o + 4 < n; p++) {
+        if (isalnum(*p) || *p == '-' || *p == '_' || *p == '.' || *p == '~') out[o++] = (char)*p;
+        else { out[o++] = '%'; out[o++] = hex[*p >> 4]; out[o++] = hex[*p & 15]; }
+    }
+    out[o] = 0;
+}
+
+/* one clip to one player; 1 = the speaker took it, else 0 with the reason in why */
+static int say_one(const char * ip, const char * player, const char * clip_url, int volume, char * why, size_t whyn) {
+    for (const char * c = ip; *c; c++) if (!isdigit((unsigned char)*c) && *c != '.') { snprintf(why, whyn, "bad address"); return 0; }
+    for (const char * c = player; *c; c++) if (!isalnum((unsigned char)*c) && *c != '_') { snprintf(why, whyn, "bad player"); return 0; }
+    char body[1400];
+    int bn = snprintf(body, sizeof body,
+        "{\"name\":\"FreeToon\",\"appId\":\"nl.freetoon.sonos\",\"clipType\":\"CUSTOM\",\"priority\":\"HIGH\","
+        "\"streamUrl\":\"%s\"%s", clip_url, volume > 0 ? "" : "}");
+    if (volume > 0) bn += snprintf(body + bn, sizeof body - bn, ",\"volume\":%d}", volume);
+    if (bn <= 0 || (size_t)bn >= sizeof body) { snprintf(why, whyn, "text too long"); return 0; }
+    const char * dir = access("/var/volatile/tmp", W_OK) == 0 ? "/var/volatile/tmp" : "/tmp";
+    char tmp[96], cmd[400], resp[1024] = "";
+    snprintf(tmp, sizeof tmp, "%s/sonos_say.%d.json", dir, (int)getpid());
+    FILE * f = fopen(tmp, "w");
+    if (!f) { snprintf(why, whyn, "no temp file"); return 0; }
+    fputs(body, f);
+    fclose(f);
+    snprintf(cmd, sizeof cmd,
+             "curl -s -k -m 8 -X POST -H 'X-Sonos-Api-Key: " SONOS_LOCAL_API_KEY "' -H 'Content-Type: application/json' "
+             "--data-binary @%s https://%s:1443/api/v1/players/%s/audioClip 2>/dev/null", tmp, ip, player);
+    FILE * p = popen(cmd, "r");
+    if (p) {
+        size_t n = fread(resp, 1, sizeof resp - 1, p);
+        resp[n] = 0;
+        pclose(p);
+    }
+    unlink(tmp);
+    if (strstr(resp, "\"_objectType\":\"audioClip\"")) return 1;
+    const char * e = strstr(resp, "\"errorCode\":\"");
+    if (e) {
+        e += 13;
+        const char * q = strchr(e, '"');
+        snprintf(why, whyn, "%.*s", q ? (int)(q - e) : 40, e);
+    } else {
+        snprintf(why, whyn, "%s", resp[0] ? "unexpected answer" : "no answer (no S2 speaker?)");
+    }
+    return 0;
+}
+
+int sonos_say(const char * text, int volume, int all_rooms, char * msg, size_t msgn) {
+    if (!text || !text[0]) { snprintf(msg, msgn, "%s", tr("Geen tekst", "No text")); return -1; }
+    char t[208];
+    snprintf(t, sizeof t, "%.200s", text);
+    while (strlen(t) > 0 && ((unsigned char)t[strlen(t) - 1] & 0xC0) == 0x80) t[strlen(t) - 1] = 0;   /* whole UTF-8 characters */
+    for (char * c = t; *c; c++) if (*c == '\n' || *c == '\r' || *c == '\t') *c = ' ';
+    char q[700], url[900];
+    say_url_encode(t, q, sizeof q);
+    snprintf(url, sizeof url, "https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=%s&q=%s",
+             settings.language == LANG_EN ? "en" : "nl", q);
+
+    sonos_room_entry_t rooms[SONOS_MAX_ZONES];
+    int n = 0;
+    pthread_mutex_lock(&g_sonos_mtx);
+    for (int i = 0; i < g_room_count && n < SONOS_MAX_ZONES; i++) {
+        if (!all_rooms && settings.sonos_zone[0] && strcasecmp(settings.sonos_zone, g_rooms[i].room) != 0) continue;
+        rooms[n++] = g_rooms[i];
+        if (!all_rooms) break;
+    }
+    pthread_mutex_unlock(&g_sonos_mtx);
+    if (n == 0) { snprintf(msg, msgn, "%s", tr("Geen Sonos gevonden", "No Sonos found")); return -1; }
+
+    int ok = 0;
+    char failed[160] = "", why[64] = "";
+    for (int i = 0; i < n; i++) {
+        if (say_one(rooms[i].ip, rooms[i].uuid, url, volume, why, sizeof why)) { ok++; continue; }
+        fprintf(stderr, "[sonos] audiobericht to %s (%s): %s\n", rooms[i].room, rooms[i].ip, why);
+        size_t l = strlen(failed);
+        snprintf(failed + l, sizeof failed - l, "%s%s", l ? ", " : "", rooms[i].room);
+    }
+    if (ok == n) {
+        if (n == 1) snprintf(msg, msgn, "%s %s", tr("Afgespeeld in", "Played in"), rooms[0].room);
+        else snprintf(msg, msgn, "%s %d %s", tr("Afgespeeld in", "Played in"), n, tr("ruimtes", "rooms"));
+    } else if (ok == 0 && n == 1) {
+        snprintf(msg, msgn, "%s %s: %s", tr("Mislukt in", "Failed in"), rooms[0].room, why);
+    } else {
+        snprintf(msg, msgn, "%s %s", tr("Mislukt in", "Failed in"), failed);
+    }
+    return ok;
+}

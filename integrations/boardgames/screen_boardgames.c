@@ -12,6 +12,7 @@
 #include "settings.h"
 #include "theme.h"
 #include "plugin_abi.h"
+#include "plugin_ui.h"
 #include "bg_app.h"
 
 #include <stdio.h>
@@ -911,26 +912,24 @@ static void build_game(int game) {
     /* right column: header, then the panel */
     int px0 = fx + g->frame_w + gap;
     if (W - 8 - px0 > panel_w || game == BG_VIER) panel_w = W - 8 - px0 < PX(458, 366) ? W - 8 - px0 : PX(458, 366);
-    int hh = PX(44, 38), bw0 = PX(54, 46);
-    /* X at the top right corner of the screen (closes the app), the settings
-     * gear beside it; a back arrow on the left only when there is a page to
-     * go back to */
-    lv_obj_t * bx = button(s_page, LV_SYMBOL_CLOSE, bw0, hh, B_NORMAL, on_close, NULL);
-    lv_obj_set_pos(bx, W - PX(12, 8) - bw0, fy);
-    lv_obj_t * bs = button(s_page, LV_SYMBOL_SETTINGS, bw0, hh, B_NORMAL, on_settings, NULL);
-    lv_obj_set_pos(bs, W - PX(12, 8) - 2 * bw0 - PX(10, 8), fy);
+    /* header as ui_page (plugin_ui.h): the X top right (closes the app), the
+     * settings gear left of it; a back arrow left in the column only when
+     * there is a page to go back to */
+    plugin_hdr_t hdr;
+    plugin_close_button(s_page, on_close, &hdr);
+    plugin_header_add(s_page, &hdr, LV_SYMBOL_SETTINGS, on_settings, NULL);
+    int hh = plugin_btn_h(), bw0 = plugin_x_w();
     int tx = px0;
     if (s_nhist) {
-        G.btn_back = button(s_page, LV_SYMBOL_LEFT, bw0, hh, B_NORMAL, on_back, NULL);
-        lv_obj_set_pos(G.btn_back, px0, fy);
+        G.btn_back = plugin_header_add(s_page, &(plugin_hdr_t){ px0 + bw0 + SX(PLUGIN_BTN_GAP) }, LV_SYMBOL_LEFT, on_back, NULL);
         tx = px0 + bw0 + PX(10, 8);
     }
     G.title = label(s_page, bg_game_title(game), PX(24, 20), THEME_TEXT_HI);
     lv_label_set_long_mode(G.title, LV_LABEL_LONG_DOT);
-    lv_obj_set_width(G.title, W - PX(12, 8) - 2 * bw0 - PX(10, 8) - tx - PX(10, 8));
-    lv_obj_set_pos(G.title, tx, fy + (hh - lv_font_get_line_height(F(PX(24, 20)))) / 2);
+    lv_obj_set_width(G.title, hdr.left_x - tx - PX(10, 8));
+    lv_obj_set_pos(G.title, tx, plugin_title_y(F(PX(24, 20))));
 
-    int py = fy + hh + PX(10, 6);
+    int py = plugin_content_y() > fy + hh + PX(10, 6) ? plugin_content_y() : fy + hh + PX(10, 6);
     G.panel = lv_obj_create(s_page);
     lv_obj_remove_style_all(G.panel);
     lv_obj_set_pos(G.panel, px0, py);
@@ -1282,21 +1281,18 @@ static void refresh_menu(void) {
 }
 
 static void header(const char * title, const char * right, lv_event_cb_t right_cb) {
-    int hh = PX(44, 38), y = PX(12, 8), bw0 = PX(54, 46), m = PX(12, 8);
-    lv_obj_t * bx = button(s_page, LV_SYMBOL_CLOSE, bw0, hh, B_NORMAL, on_close, NULL);
-    lv_obj_set_pos(bx, LV_HOR_RES - m - bw0, y);
-    int tx = PX(16, 10);
+    /* as ui_page (plugin_ui.h): X top right, an extra button left of it, a
+     * back arrow at the left when there is a page to go back to */
+    plugin_hdr_t hdr;
+    plugin_close_button(s_page, on_close, &hdr);
+    if (right) plugin_header_add(s_page, &hdr, right, right_cb, NULL);
+    int tx = PLUGIN_TITLE_X;
     if (s_nhist) {
-        lv_obj_t * bk = button(s_page, LV_SYMBOL_LEFT, bw0, hh, B_NORMAL, on_back, NULL);
-        lv_obj_set_pos(bk, PX(16, 10), y);
-        tx = PX(16, 10) + bw0 + PX(14, 10);
+        plugin_header_add(s_page, &(plugin_hdr_t){ PX(16, 10) + plugin_x_w() + SX(PLUGIN_BTN_GAP) }, LV_SYMBOL_LEFT, on_back, NULL);
+        tx = PX(16, 10) + plugin_x_w() + PX(14, 10);
     }
     lv_obj_t * t = label(s_page, title, PX(24, 20), THEME_TEXT_HI);
-    lv_obj_set_pos(t, tx, y + (hh - lv_font_get_line_height(F(PX(24, 20)))) / 2);
-    if (right) {
-        lv_obj_t * rb = button(s_page, right, PX(160, 130), hh, B_NORMAL, right_cb, NULL);
-        lv_obj_set_pos(rb, LV_HOR_RES - m - bw0 - PX(10, 8) - PX(160, 130), y);
-    }
+    lv_obj_set_pos(t, tx, plugin_title_y(F(PX(24, 20))));
 }
 
 static void build_menu(void) {
