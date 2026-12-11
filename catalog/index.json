@@ -10,7 +10,7 @@
     {
       "id": "crypto",
       "name": "Crypto Tracker",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "description": "Live crypto koersen en 24h verandering via CoinGecko API.",
       "url": "https://raw.githubusercontent.com/ToonzDev/freetoon-integrations/main/packages/crypto.tgz"
     },

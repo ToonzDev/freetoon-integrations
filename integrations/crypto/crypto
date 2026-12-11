@@ -14,6 +14,32 @@ fi
 
 trap "exit 0" TERM INT
 
+# The tile: price and 24h change of the first coin, posted to FreeToon's API like
+# the other apps (FreeToon on stock and on ReToon; no BoxTalk).
+# post_tile <symbol> <price> <change %>
+post_tile() {
+    BODY=$(awk -v sym="$1" -v p="$2" -v c="$3" 'BEGIN {
+        p += 0
+        if (p >= 1000)    s = sprintf("%.0f", p)
+        else if (p >= 1)  s = sprintf("%.2f", p)
+        else {            # small coins: enough decimals for about 3 digits (0,0000123)
+            d = 4; t = 0.1               # no ^ or log(): busybox awk may be built without math
+            while (d < 10 && p > 0 && p < t) { d++; t = t / 10 }
+            s = sprintf("%." d "f", p)
+        }
+        # Dutch notation: decimal comma, a point between thousands
+        n = split(s, part, ".")
+        ip = part[1]; out = ""
+        while (length(ip) > 3) { out = "." substr(ip, length(ip) - 2) out; ip = substr(ip, 1, length(ip) - 3) }
+        v = ip out; if (n > 1) v = v "," part[2]
+        sub_ = ""
+        if (c != "") { cs = sprintf("%+.1f", c + 0); gsub(/\./, ",", cs); sub_ = cs "% 24u" }
+        printf "{\"title\":\"%s\",\"value\":\"%s\",\"subtitle\":\"%s\",\"alert\":\"\"}", sym, v, sub_
+    }')
+    curl -s --max-time 5 -H "Content-Type: application/json" -d "$BODY" \
+        http://127.0.0.1:10081/api/v1/marketplace/apps/crypto/state >/dev/null 2>&1 || true
+}
+
 while true; do
     VS=$(grep "^VS=" "$CONF_FILE" 2>/dev/null | cut -d= -f2)
     [ -n "$VS" ] || VS="eur"
@@ -21,11 +47,15 @@ while true; do
     if [ -n "$COINS" ]; then
         RES=$(curl -s --max-time 10 "https://api.coingecko.com/api/v3/simple/price?ids=$COINS&vs_currencies=$VS&include_24hr_change=true" 2>/dev/null || true)
         FIRST_ID=$(echo "$COINS" | cut -d, -f1)
-        PRICE=$(echo "$RES" | grep -o "\"$FIRST_ID\":{[^}]*}" | grep -o "\"$VS\":[0-9.]*" | cut -d: -f2)
+        PRICE=$(echo "$RES" | grep -o "\"$FIRST_ID\":{[^}]*}" | grep -o "\"$VS\":[-0-9.eE]*" | cut -d: -f2)
         if [ -n "$PRICE" ]; then
             NOW=$(date +%s)
             echo "$NOW	$PRICE" >> "$HIST_DIR/${FIRST_ID}_1.tsv"
             tail -n 240 "$HIST_DIR/${FIRST_ID}_1.tsv" > "$HIST_DIR/${FIRST_ID}_1.tsv.tmp" 2>/dev/null && mv -f "$HIST_DIR/${FIRST_ID}_1.tsv.tmp" "$HIST_DIR/${FIRST_ID}_1.tsv"
+            CHANGE=$(echo "$RES" | grep -o "\"$FIRST_ID\":{[^}]*}" | grep -o "\"${VS}_24h_change\":[-0-9.eE]*" | cut -d: -f2)
+            SYM=$(grep "^COIN=$FIRST_ID," "$CONF_FILE" 2>/dev/null | head -n 1 | cut -d= -f2 | cut -d, -f2)
+            [ -n "$SYM" ] || SYM="Crypto"
+            post_tile "$SYM" "$PRICE" "$CHANGE"
         fi
     fi
     sleep 120
