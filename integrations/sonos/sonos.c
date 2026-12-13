@@ -1162,7 +1162,7 @@ static void poll_state(void) {
         /* Radio: the station's name is not in the track (whose title is often the file name of
          * whatever plays now, a jingle or an ad: "bump_sonic_pre.mp3?aw_0_1st..."), but in the
          * metadata of the chosen source (GetMediaInfo, e.g. "Sky Radio"). */
-        char station[64] = "";
+        char station[64] = "", station_art[256] = "";
         if (st.is_radio) {
             char * mbuf = malloc(16384);
             if (mbuf) {
@@ -1170,7 +1170,22 @@ static void poll_state(void) {
                 if (sonos_soap(g_active_ip, "/MediaRenderer/AVTransport/Control",
                                "urn:schemas-upnp-org:service:AVTransport:1",
                                "GetMediaInfo", "<InstanceID>0</InstanceID>", mbuf, 16384, 2) == 0)
+                {
                     extract_xml_tag(mbuf, "dc:title", station, sizeof station);
+                    /* the station's logo: the speaker serves it for the chosen source's URI */
+                    char cur_uri[200] = "";
+                    extract_xml_tag(mbuf, "CurrentURI", cur_uri, sizeof cur_uri);
+                    xml_unescape_in_place(cur_uri);
+                    char enc[3 * sizeof cur_uri] = "";
+                    size_t e = 0;
+                    for (const unsigned char * c = (const unsigned char *)cur_uri; *c && e + 4 < sizeof enc; c++) {
+                        if (isalnum(*c) || *c == '-' || *c == '_' || *c == '.' || *c == '~') enc[e++] = (char)*c;
+                        else e += (size_t)snprintf(enc + e, sizeof enc - e, "%%%02X", *c);
+                    }
+                    enc[e] = 0;
+                    if (cur_uri[0] && strlen(enc) + 40 + strlen(g_active_ip) < sizeof station_art)
+                        snprintf(station_art, sizeof station_art, "http://%s:1400/getaa?s=1&u=%s", g_active_ip, enc);
+                }
                 free(mbuf);
                 xml_unescape_in_place(station);
             }
@@ -1206,13 +1221,20 @@ static void poll_state(void) {
         sonos_sanitize_utf8(st.artist);
         sonos_sanitize_utf8(st.album);
 
-        if (art[0]) {
+        /* Radio: the song's cover while song info plays, else the station's logo (the track's
+         * picture then belongs to a jingle, an ad or whatever played before). No picture at
+         * all: clear it, so the previous station's logo does not stay. */
+        if (st.is_radio && station_art[0] && !(stream[0] && art[0])) {
+            snprintf(st.art_url, sizeof st.art_url, "%s", station_art);
+        } else if (art[0]) {
             if (art[0] == '/') {
                 snprintf(st.art_url, sizeof st.art_url, "http://%s:1400%s", g_active_ip, art);
             } else {
                 snprintf(st.art_url, sizeof st.art_url, "%s", art);
             }
             clean_url(st.art_url);
+        } else {
+            st.art_url[0] = 0;
         }
     }
 
