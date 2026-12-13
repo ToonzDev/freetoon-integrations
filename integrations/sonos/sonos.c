@@ -1159,9 +1159,27 @@ static void poll_state(void) {
         extract_xml_tag(buf, "r:streamContent", stream, sizeof stream);
         extract_xml_tag(buf, "upnp:albumArtURI", art, sizeof art);
 
+        /* Radio: the station's name is not in the track (whose title is often the file name of
+         * whatever plays now, a jingle or an ad: "bump_sonic_pre.mp3?aw_0_1st..."), but in the
+         * metadata of the chosen source (GetMediaInfo, e.g. "Sky Radio"). */
+        char station[64] = "";
+        if (st.is_radio) {
+            char * mbuf = malloc(16384);
+            if (mbuf) {
+                mbuf[0] = 0;
+                if (sonos_soap(g_active_ip, "/MediaRenderer/AVTransport/Control",
+                               "urn:schemas-upnp-org:service:AVTransport:1",
+                               "GetMediaInfo", "<InstanceID>0</InstanceID>", mbuf, 16384, 2) == 0)
+                    extract_xml_tag(mbuf, "dc:title", station, sizeof station);
+                free(mbuf);
+                xml_unescape_in_place(station);
+            }
+        }
+
         if (st.is_radio && stream[0]) {
-            /* Radio stream with currently playing song info */
-            if (title[0]) snprintf(st.album, sizeof st.album, "%s", title);
+            /* Radio stream with currently playing song info; the station goes below it */
+            if (station[0]) snprintf(st.album, sizeof st.album, "%s", station);
+            else if (title[0]) snprintf(st.album, sizeof st.album, "%s", title);
             char * sep = strstr(stream, " - ");
             if (sep) {
                 *sep = 0;
@@ -1171,6 +1189,11 @@ static void poll_state(void) {
                 snprintf(st.title, sizeof st.title, "%s", stream);
                 snprintf(st.artist, sizeof st.artist, "%s", artist[0] ? artist : title);
             }
+        } else if (st.is_radio && station[0]) {
+            /* Radio without song info (paused, a jingle, an ad, a talk show): the station */
+            snprintf(st.title, sizeof st.title, "%s", station);
+            snprintf(st.artist, sizeof st.artist, "%s", artist);
+            st.album[0] = 0;
         } else {
             snprintf(st.title, sizeof st.title, "%s", title);
             snprintf(st.artist, sizeof st.artist, "%s", artist);

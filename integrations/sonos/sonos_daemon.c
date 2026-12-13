@@ -715,7 +715,8 @@ static void poll_sonos(void) {
                     "GetPositionInfo", "<InstanceID>0</InstanceID>",
                     buf, sizeof(buf), 2);
     if (rc == 0) {
-        char title[96] = "", artist[64] = "", stream[96] = "";
+        char title[96] = "", artist[64] = "", stream[96] = "", track_uri[160] = "";
+        extract_xml_tag(buf, "TrackURI", track_uri, sizeof(track_uri));
         extract_xml_tag(buf, "dc:title", title, sizeof(title));
         extract_xml_tag(buf, "dc:creator", artist, sizeof(artist));
         if (!artist[0]) extract_xml_tag(buf, "upnp:artist", artist, sizeof(artist));
@@ -732,6 +733,19 @@ static void poll_sonos(void) {
                 snprintf(g_last_artist, sizeof(g_last_artist), "%s", artist[0] ? artist : title);
             }
         } else {
+            /* Radio without song info (paused, a jingle, an ad): the track title is then the file
+             * name of whatever plays ("bump_sonic_pre.mp3?..."); show the station instead, from
+             * the chosen source's metadata (GetMediaInfo). */
+            if (strstr(track_uri, "x-sonosapi-stream:") || strstr(track_uri, "x-rincon-mp3radio:") ||
+                strstr(track_uri, "hls-radio:") || strstr(track_uri, "aac://")) {
+                char station[96] = "";
+                if (sonos_soap(g_speaker_ip, "/MediaRenderer/AVTransport/Control",
+                               "urn:schemas-upnp-org:service:AVTransport:1",
+                               "GetMediaInfo", "<InstanceID>0</InstanceID>",
+                               buf, sizeof(buf), 2) == 0)
+                    extract_xml_tag(buf, "dc:title", station, sizeof(station));
+                if (station[0]) snprintf(title, sizeof(title), "%s", station);
+            }
             snprintf(g_last_title, sizeof(g_last_title), "%s", title[0] ? title : (g_target_zone[0] ? g_target_zone : "Sonos"));
             snprintf(g_last_artist, sizeof(g_last_artist), "%s", artist[0] ? artist : (g_last_playing ? "Afspelen" : "Gepauzeerd"));
         }

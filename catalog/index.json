@@ -24,7 +24,7 @@
     {
       "id": "sonos",
       "name": "Sonos Player",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "description": "Native Sonos UPnP / SOAP controller met favorieten, radio en volume, en Audiobericht: een speaker leest een getypte tekst voor (S2-speakers).",
       "url": "https://raw.githubusercontent.com/ToonzDev/freetoon-integrations/main/packages/sonos.tgz"
     },
