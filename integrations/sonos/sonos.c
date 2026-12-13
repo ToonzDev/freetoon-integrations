@@ -1807,7 +1807,12 @@ static void * enqueue_play_worker(void * arg) {
             }
         }
         if (!req->uri[0]) {
-            snprintf(req->uri, sizeof req->uri, "file:///jffs/settings/savedqueues.rsq#%s", req->name);
+            /* Not a playlist name: the playlist's object id ("SQ:16", what the track list and
+             * the restored screen pass). The speaker's own URI for it is
+             * savedqueues.rsq#16 (as Browse SQ: gives it); "#SQ:16" is refused by AddURIToQueue. */
+            const char * nr = req->name;
+            if (strncmp(nr, "SQ:", 3) == 0) nr += 3;
+            snprintf(req->uri, sizeof req->uri, "file:///jffs/settings/savedqueues.rsq#%s", nr);
         }
     }
 
