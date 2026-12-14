@@ -128,6 +128,43 @@
       "version": "1.0.2",
       "description": "End-to-end versleutelde tekstberichten tussen Toons via de VM-relay (X25519 + XChaCha20-Poly1305 + Ed25519), met opt-in bijnaamgids en blokkeeroptie.",
       "url": "https://raw.githubusercontent.com/ToonzDev/freetoon-integrations/main/packages/toonchat.tgz"
+    },
+    {
+      "id": "radiatoren",
+      "name": "Radiatoren",
+      "version": "0.3.2",
+      "description": "Per kamer een comfort-/ecotemperatuur en weekschema; Home Assistant stuurt de radiatorknoppen in de ruimte met dezelfde naam.",
+      "url": "https://raw.githubusercontent.com/ToonzDev/freetoon-integrations/main/packages/radiatoren.tgz",
+      "min_toonui": "1.0.12"
+    },
+    {
+      "id": "matter",
+      "name": "Matter Bridge",
+      "version": "1.0.0",
+      "description": "Koppelscherm voor de Matter Bridge (Apple Woning, Google Home). Vereist de Matter Bridge-service (Toon 2).",
+      "url": "https://raw.githubusercontent.com/ToonzDev/freetoon-integrations/main/packages/matter.tgz",
+      "min_toonui": "1.0.12"
+    },
+    {
+      "id": "bambuddy",
+      "name": "3D-printer (BamBuddy)",
+      "version": "1.0.0",
+      "description": "Printerstatus uit BamBuddy: voortgang, resterende tijd, temperaturen, AMS en een miniatuur.",
+      "url": "https://raw.githubusercontent.com/ToonzDev/freetoon-integrations/main/packages/bambuddy.tgz"
+    },
+    {
+      "id": "ns",
+      "name": "NS Vertrektijden",
+      "version": "1.0.0",
+      "description": "De eerstvolgende treinen vanaf je station met vertraging en spoorwijziging (eigen NS API-sleutel).",
+      "url": "https://raw.githubusercontent.com/ToonzDev/freetoon-integrations/main/packages/ns.tgz"
+    },
+    {
+      "id": "homey",
+      "name": "Homey Flows",
+      "version": "1.0.0",
+      "description": "Start Homey-flows met een tik en zie of schakel een paar apparaten via de lokale Homey-API.",
+      "url": "https://raw.githubusercontent.com/ToonzDev/freetoon-integrations/main/packages/homey.tgz"
     }
   ]
 }
