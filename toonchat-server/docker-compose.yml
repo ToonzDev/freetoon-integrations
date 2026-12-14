@@ -1,0 +1,11 @@
+services:
+  toonchat-relay:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "8765:8765"
+    volumes:
+      - toonchat-data:/data
+
+volumes:
+  toonchat-data:

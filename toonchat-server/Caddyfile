@@ -1,0 +1,7 @@
+# Optional TLS reverse proxy for 158.178.156.110 (port 8443 -> 8765).
+# ToonChat uses curl -k by default so a self-signed / internal IP cert works,
+# or replace :8443 with your domain name for automatic Let's Encrypt TLS.
+https://158.178.156.110:8443 {
+    tls internal
+    reverse_proxy 127.0.0.1:8765
+}
