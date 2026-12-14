@@ -42,6 +42,7 @@ static lv_obj_t * s_btn_block = NULL;
 static lv_obj_t * s_lbl_block = NULL;
 static lv_obj_t * s_msgs_cont = NULL;
 static lv_obj_t * s_ta_msg = NULL;
+static lv_obj_t * s_btn_send = NULL;
 static lv_obj_t * s_msg_kb = NULL;
 
 static lv_obj_t * s_dir_modal = NULL;
@@ -152,9 +153,26 @@ static void on_block_click(lv_event_t *e) {
     send_cmd(cmd);
 }
 
+static void layout_compose(int kb_open) {
+    int kb_h = kb_open ? SY(210) : 0;
+    int compose_h = SY(46);
+    int cy = LV_VER_RES - kb_h - compose_h - SY(12);
+    if (s_ta_msg) lv_obj_set_y(s_ta_msg, cy);
+    if (s_btn_send) lv_obj_set_y(s_btn_send, cy);
+    if (s_msgs_cont) {
+        int msgs_y = lv_obj_get_y(s_msgs_cont);
+        int msgs_h = cy - msgs_y - SY(8);
+        if (msgs_h < SY(40)) msgs_h = SY(40);
+        lv_obj_set_height(s_msgs_cont, msgs_h);
+        lv_obj_update_layout(s_msgs_cont);
+        lv_obj_scroll_to_y(s_msgs_cont, LV_COORD_MAX, LV_ANIM_OFF);
+    }
+}
+
 static void on_msg_kb_close(lv_event_t *e) {
     (void)e;
     if (s_msg_kb) { lv_obj_del(s_msg_kb); s_msg_kb = NULL; }
+    layout_compose(0);
 }
 
 static void on_send_click(lv_event_t *e) {
@@ -178,6 +196,7 @@ static void on_msg_ta_click(lv_event_t *e) {
     lv_keyboard_set_textarea(s_msg_kb, s_ta_msg);
     lv_obj_add_event_cb(s_msg_kb, on_msg_kb_close, LV_EVENT_READY, NULL);
     lv_obj_add_event_cb(s_msg_kb, on_msg_kb_close, LV_EVENT_CANCEL, NULL);
+    layout_compose(1);
 }
 
 /* ---- Directory / Add Contact Modal ---- */
@@ -607,6 +626,9 @@ static void on_modal_deleted(lv_event_t *e) {
     s_modal = NULL;
     s_contacts_cont = NULL;
     s_msgs_cont = NULL;
+    s_ta_msg = NULL;
+    s_btn_send = NULL;
+    s_msg_kb = NULL;
     s_dir_modal = NULL;
     s_cfg_modal = NULL;
 }
@@ -727,12 +749,12 @@ lv_obj_t * screen_create(void) {
     lv_obj_set_pos(s_ta_msg, rx, cy);
     lv_obj_add_event_cb(s_ta_msg, on_msg_ta_click, LV_EVENT_CLICKED, NULL);
 
-    lv_obj_t *b_send = lv_btn_create(s_modal);
-    lv_obj_set_size(b_send, SX(120), compose_h);
-    lv_obj_set_pos(b_send, rx + rw - SX(120), cy);
-    lv_obj_set_style_bg_color(b_send, lv_color_hex(0x2563eb), 0);
-    lv_obj_add_event_cb(b_send, on_send_click, LV_EVENT_CLICKED, NULL);
-    lv_obj_t *ls = lv_label_create(b_send);
+    s_btn_send = lv_btn_create(s_modal);
+    lv_obj_set_size(s_btn_send, SX(120), compose_h);
+    lv_obj_set_pos(s_btn_send, rx + rw - SX(120), cy);
+    lv_obj_set_style_bg_color(s_btn_send, lv_color_hex(0x2563eb), 0);
+    lv_obj_add_event_cb(s_btn_send, on_send_click, LV_EVENT_CLICKED, NULL);
+    lv_obj_t *ls = lv_label_create(s_btn_send);
     lv_label_set_text(ls, "Verzend");
     lv_obj_center(ls);
 
