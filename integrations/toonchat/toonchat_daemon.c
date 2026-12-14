@@ -59,6 +59,7 @@ typedef struct {
     char peer_id[20];
     char peer_nick[36];
     int  outgoing;
+    int  read;
     long ts;
     char text[MAX_MSG_LEN];
 } tc_msg_t;
@@ -314,13 +315,30 @@ static void load_messages(void) {
         char *p5 = p4 ? strchr(p4 + 1, '\t') : NULL;
         if (!p1 || !p2 || !p3 || !p4 || !p5) continue;
         *p1 = *p2 = *p3 = *p4 = *p5 = '\0';
+        char *p6 = strchr(p5 + 1, '\t');
+        if (p6) *p6 = '\0';
         snprintf(m->msg_id, sizeof(m->msg_id), "%s", line);
         snprintf(m->peer_id, sizeof(m->peer_id), "%s", p1 + 1);
         snprintf(m->peer_nick, sizeof(m->peer_nick), "%s", p2 + 1);
         m->outgoing = atoi(p3 + 1) ? 1 : 0;
         m->ts = atol(p4 + 1);
         snprintf(m->text, sizeof(m->text), "%s", p5 + 1);
+        m->read = p6 ? (atoi(p6 + 1) ? 1 : 0) : 1;
         g_n_msgs++;
+    }
+    fclose(f);
+}
+
+static void save_messages(void) {
+    FILE *f = fopen(MSGS_PATH, "w");
+    if (!f) return;
+    for (int i = 0; i < g_n_msgs; i++) {
+        const tc_msg_t *it = &g_msgs[i];
+        char clean[MAX_MSG_LEN], cnick[36];
+        sanitize_tsv_field(it->text, clean, sizeof(clean));
+        sanitize_tsv_field(it->peer_nick, cnick, sizeof(cnick));
+        fprintf(f, "%s\t%s\t%s\t%d\t%ld\t%s\t%d\n",
+                it->msg_id, it->peer_id, cnick, it->outgoing, it->ts, clean, it->read);
     }
     fclose(f);
 }
@@ -334,17 +352,7 @@ static void append_message(const tc_msg_t *m) {
         g_n_msgs = MAX_MSGS - 1;
     }
     g_msgs[g_n_msgs++] = *m;
-    FILE *f = fopen(MSGS_PATH, "w");
-    if (!f) return;
-    for (int i = 0; i < g_n_msgs; i++) {
-        const tc_msg_t *it = &g_msgs[i];
-        char clean[MAX_MSG_LEN], cnick[36];
-        sanitize_tsv_field(it->text, clean, sizeof(clean));
-        sanitize_tsv_field(it->peer_nick, cnick, sizeof(cnick));
-        fprintf(f, "%s\t%s\t%s\t%d\t%ld\t%s\n",
-                it->msg_id, it->peer_id, cnick, it->outgoing, it->ts, clean);
-    }
-    fclose(f);
+    save_messages();
 }
 
 /* Safe HTTP GET/POST via curl without shell interpolation */
@@ -525,9 +533,15 @@ static int read_notify_token(char *out, size_t cap) {
     return (enabled && out[0]) ? 0 : -1;
 }
 
-static void post_popup(const char *id, const char *sender, const char *text) {
+static unsigned int msg_notify_hash(const char *id) {
+    unsigned int h = 0;
+    for (const char *p = id; *p; p++) h = h * 31u + (unsigned char)*p;
+    return h;
+}
+
+static void send_notify_json(const char *body) {
     char tok[100];
-    if (!g_notify || read_notify_token(tok, sizeof(tok)) != 0) return;
+    if (read_notify_token(tok, sizeof(tok)) != 0) return;
     int s = socket(AF_INET, SOCK_STREAM, 0);
     if (s < 0) return;
     struct sockaddr_in a = {0};
@@ -539,15 +553,6 @@ static void post_popup(const char *id, const char *sender, const char *text) {
     setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
     if (connect(s, (struct sockaddr *)&a, sizeof(a)) != 0) { close(s); return; }
 
-    char es[64], emsg[360], body[512];
-    json_escape(sender, es, sizeof(es));
-    json_escape(text, emsg, sizeof(emsg));
-    unsigned int h = 0;
-    for (const char *p = id; *p; p++) h = h * 31u + (unsigned char)*p;
-    snprintf(body, sizeof(body),
-        "{\"id\":\"tc-%08x\",\"title\":\"ToonChat (%s)\",\"text\":\"%s\","
-        "\"sender\":\"ToonChat\",\"icon\":\"mail\",\"priority\":\"normal\",\"timeout\":60}",
-        h, es, emsg);
     char req[1024];
     int rn = snprintf(req, sizeof(req),
         "POST /api/notify HTTP/1.0\r\nHost: 127.0.0.1:10081\r\n"
@@ -557,6 +562,24 @@ static void post_popup(const char *id, const char *sender, const char *text) {
     ssize_t wr = send(s, req, (size_t)rn, 0);
     (void)wr;
     close(s);
+}
+
+static void post_popup(const char *id, const char *sender, const char *text) {
+    if (!g_notify) return;
+    char es[64], emsg[360], body[512];
+    json_escape(sender, es, sizeof(es));
+    json_escape(text, emsg, sizeof(emsg));
+    snprintf(body, sizeof(body),
+        "{\"id\":\"tc-%08x\",\"title\":\"ToonChat (%s)\",\"text\":\"%s\","
+        "\"sender\":\"ToonChat\",\"icon\":\"mail\",\"priority\":\"normal\",\"timeout\":60}",
+        msg_notify_hash(id), es, emsg);
+    send_notify_json(body);
+}
+
+static void clear_popup(const char *id) {
+    char body[64];
+    snprintf(body, sizeof(body), "{\"id\":\"tc-%08x\",\"clear\":true}", msg_notify_hash(id));
+    send_notify_json(body);
 }
 
 static void write_state_file(void) {
@@ -730,6 +753,7 @@ static void send_text_message(const char *recip_id, const char *text) {
         snprintf(m.peer_id, sizeof(m.peer_id), "%s", recip_id);
         snprintf(m.peer_nick, sizeof(m.peer_nick), "%s", c->nick[0] ? c->nick : recip_id);
         m.outgoing = 1;
+        m.read = 1;
         m.ts = ts;
         snprintf(m.text, sizeof(m.text), "%.*s", (int)pt_len, text);
         append_message(&m);
@@ -823,6 +847,7 @@ static void poll_inbox(void) {
                             snprintf(m.peer_id, sizeof(m.peer_id), "%s", sender_id);
                             snprintf(m.peer_nick, sizeof(m.peer_nick), "%s", dname);
                             m.outgoing = 0;
+                            m.read = 0;
                             m.ts = mts;
                             snprintf(m.text, sizeof(m.text), "%s", (const char *)pt);
                             append_message(&m);
@@ -919,6 +944,30 @@ static void handle_cmd_trig(void) {
         } else if (strcmp(line, "register") == 0) {
             register_with_relay();
             write_state_file();
+        } else if (strncmp(line, "markread|", 9) == 0) {
+            const char *peer = line + 9;
+            int changed = 0, rem_unread = 0;
+            for (int i = 0; i < g_n_msgs; i++) {
+                if (!g_msgs[i].outgoing && !g_msgs[i].read) {
+                    if (!peer[0] || strcmp(g_msgs[i].peer_id, peer) == 0) {
+                        clear_popup(g_msgs[i].msg_id);
+                        g_msgs[i].read = 1;
+                        changed = 1;
+                    } else {
+                        rem_unread++;
+                    }
+                }
+            }
+            if (changed) save_messages();
+            g_unread = rem_unread;
+            write_state_file();
+            if (g_unread > 0) {
+                char val[32];
+                snprintf(val, sizeof(val), "%d nieuw", g_unread);
+                post_to_freetoon("ToonChat", val, g_my_id);
+            } else {
+                post_to_freetoon("ToonChat", g_registered ? "Online" : "Offline", g_my_id);
+            }
         } else if (strcmp(line, "markread") == 0) {
             g_unread = 0;
             write_state_file();

@@ -1,7 +1,7 @@
 {
   "id": "toonchat",
   "name": "ToonChat (E2EE)",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "binary": "freetoon-app-toonchat",
   "args": [],
   "service_id": "toonchat",

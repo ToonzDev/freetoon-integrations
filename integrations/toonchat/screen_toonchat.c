@@ -33,6 +33,8 @@ static int  s_notify = 1;
 static char s_my_id[20] = "";
 static int  s_registered = 0;
 static char s_active_peer[20] = "";
+static char s_last_marked_peer[20] = "";
+static time_t s_last_marked_mtime = 0;
 
 static lv_obj_t * s_modal = NULL;
 static lv_obj_t * s_lbl_id = NULL;
@@ -521,7 +523,7 @@ static void load_state_and_refresh(void) {
         const char *arr = strstr(buf, "\"messages\":[");
         const char *p = arr ? strchr(arr, '[') : NULL;
         const char *arr_end = p ? strchr(p, ']') : NULL;
-        int shown = 0;
+        int shown = 0, shown_in = 0;
         if (p && arr_end && s_active_peer[0]) {
             p++;
             while (p < arr_end) {
@@ -557,6 +559,7 @@ static void load_state_and_refresh(void) {
                     lv_obj_set_style_text_font(lt, SF(16), 0);
                     lv_obj_set_style_text_color(lt, lv_color_hex(THEME_TEXT_HI), 0);
                     shown++;
+                    if (!out) shown_in++;
                 }
                 p = o1 + 1;
             }
@@ -566,6 +569,13 @@ static void load_state_and_refresh(void) {
             lv_label_set_text(l, "Nog geen berichten (E2EE versleuteld).");
             lv_obj_set_style_text_font(l, SF(14), 0);
             lv_obj_set_style_text_color(l, lv_color_hex(THEME_TEXT_DIM), 0);
+        } else if (shown_in > 0 && s_active_peer[0] &&
+                   (strcmp(s_active_peer, s_last_marked_peer) != 0 || s_last_mtime != s_last_marked_mtime)) {
+            char cmd[48];
+            snprintf(cmd, sizeof(cmd), "markread|%s", s_active_peer);
+            send_cmd(cmd);
+            snprintf(s_last_marked_peer, sizeof(s_last_marked_peer), "%s", s_active_peer);
+            s_last_marked_mtime = s_last_mtime;
         }
     }
 
@@ -631,6 +641,8 @@ static void on_modal_deleted(lv_event_t *e) {
     s_msg_kb = NULL;
     s_dir_modal = NULL;
     s_cfg_modal = NULL;
+    s_last_marked_peer[0] = '\0';
+    s_last_marked_mtime = 0;
 }
 
 lv_obj_t * screen_create(void) {
