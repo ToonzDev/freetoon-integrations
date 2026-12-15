@@ -510,11 +510,18 @@ static void load_state_and_refresh(void) {
 
     if (s_lbl_peer) {
         lv_label_set_text(s_lbl_peer, s_active_peer[0] ? s_active_peer : "Geen gesprek gekozen");
+        lv_obj_update_layout(s_lbl_peer);
     }
     if (s_lbl_block && s_btn_block) {
-        lv_label_set_text(s_lbl_block, s_active_peer_blocked ? "Deblokkeer" : "Blokkeer");
-        lv_obj_set_style_bg_color(s_btn_block,
-            lv_color_hex(s_active_peer_blocked ? 0x16a34a : 0xdc2626), 0);
+        if (!s_active_peer[0]) {
+            lv_obj_add_flag(s_btn_block, LV_OBJ_FLAG_HIDDEN);
+        } else {
+            lv_obj_clear_flag(s_btn_block, LV_OBJ_FLAG_HIDDEN);
+            lv_label_set_text(s_lbl_block, s_active_peer_blocked ? "Deblokkeer" : "Blokkeer");
+            lv_obj_set_style_bg_color(s_btn_block,
+                lv_color_hex(s_active_peer_blocked ? 0x16a34a : 0xdc2626), 0);
+            if (s_lbl_peer) lv_obj_align_to(s_btn_block, s_lbl_peer, LV_ALIGN_OUT_RIGHT_MID, SX(14), 0);
+        }
     }
 
     /* Messages */
@@ -735,7 +742,8 @@ lv_obj_t * screen_create(void) {
 
     s_btn_block = lv_btn_create(s_modal);
     lv_obj_set_size(s_btn_block, SX(130), SY(34));
-    lv_obj_set_pos(s_btn_block, rx + rw - SX(130), body_y);
+    lv_obj_align_to(s_btn_block, s_lbl_peer, LV_ALIGN_OUT_RIGHT_MID, SX(14), 0);
+    lv_obj_add_flag(s_btn_block, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_event_cb(s_btn_block, on_block_click, LV_EVENT_CLICKED, NULL);
     s_lbl_block = lv_label_create(s_btn_block);
     lv_label_set_text(s_lbl_block, "Blokkeer");
