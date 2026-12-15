@@ -158,13 +158,6 @@
       "version": "1.0.0",
       "description": "De eerstvolgende treinen vanaf je station met vertraging en spoorwijziging (eigen NS API-sleutel).",
       "url": "https://raw.githubusercontent.com/ToonzDev/freetoon-integrations/main/packages/ns.tgz"
-    },
-    {
-      "id": "homey",
-      "name": "Homey Flows",
-      "version": "1.0.0",
-      "description": "Start Homey-flows met een tik en zie of schakel een paar apparaten via de lokale Homey-API.",
-      "url": "https://raw.githubusercontent.com/ToonzDev/freetoon-integrations/main/packages/homey.tgz"
     }
   ]
 }
