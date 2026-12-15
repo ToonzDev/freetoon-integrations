@@ -666,12 +666,13 @@ lv_obj_t * screen_create(void) {
     lv_obj_set_style_radius(s_modal, 0, 0);
     lv_obj_clear_flag(s_modal, LV_OBJ_FLAG_SCROLLABLE);
 
-    int x_w = (LV_VER_RES < 600) ? 52 : 60;
-    int x_h = (LV_VER_RES < 600) ? 38 : 44;
+    int x_w = (LV_VER_RES < 600) ? 64 : 68;
+    int x_h = (LV_VER_RES < 600) ? 44 : 48;
 
     lv_obj_t *b_close = lv_btn_create(s_modal);
     lv_obj_set_size(b_close, x_w, x_h);
-    lv_obj_align(b_close, LV_ALIGN_TOP_RIGHT, SX(-12), SY(8));
+    lv_obj_align(b_close, LV_ALIGN_TOP_RIGHT, SX(-10), SY(6));
+    lv_obj_set_ext_click_area(b_close, 12);
     lv_obj_set_style_bg_color(b_close, lv_color_hex(THEME_BTN_BG), 0);
     lv_obj_add_event_cb(b_close, on_close_click, LV_EVENT_CLICKED, NULL);
     lv_obj_t *lc = lv_label_create(b_close);
@@ -680,7 +681,8 @@ lv_obj_t * screen_create(void) {
 
     lv_obj_t *b_cfg = lv_btn_create(s_modal);
     lv_obj_set_size(b_cfg, x_w, x_h);
-    lv_obj_align(b_cfg, LV_ALIGN_TOP_RIGHT, SX(-12) - (x_w + SX(8)), SY(8));
+    lv_obj_align(b_cfg, LV_ALIGN_TOP_RIGHT, SX(-10) - (x_w + SX(8)), SY(6));
+    lv_obj_set_ext_click_area(b_cfg, 12);
     lv_obj_set_style_bg_color(b_cfg, lv_color_hex(THEME_BTN_BG), 0);
     lv_obj_add_event_cb(b_cfg, on_cfg_open, LV_EVENT_CLICKED, NULL);
     lv_obj_t *lcfg = lv_label_create(b_cfg);
@@ -689,7 +691,8 @@ lv_obj_t * screen_create(void) {
 
     lv_obj_t *b_add = lv_btn_create(s_modal);
     lv_obj_set_size(b_add, x_w, x_h);
-    lv_obj_align(b_add, LV_ALIGN_TOP_RIGHT, SX(-12) - 2 * (x_w + SX(8)), SY(8));
+    lv_obj_align(b_add, LV_ALIGN_TOP_RIGHT, SX(-10) - 2 * (x_w + SX(8)), SY(6));
+    lv_obj_set_ext_click_area(b_add, 12);
     lv_obj_set_style_bg_color(b_add, lv_color_hex(0x16a34a), 0);
     lv_obj_add_event_cb(b_add, on_dir_open, LV_EVENT_CLICKED, NULL);
     lv_obj_t *la = lv_label_create(b_add);
@@ -698,7 +701,8 @@ lv_obj_t * screen_create(void) {
 
     lv_obj_t *b_ref = lv_btn_create(s_modal);
     lv_obj_set_size(b_ref, x_w, x_h);
-    lv_obj_align(b_ref, LV_ALIGN_TOP_RIGHT, SX(-12) - 3 * (x_w + SX(8)), SY(8));
+    lv_obj_align(b_ref, LV_ALIGN_TOP_RIGHT, SX(-10) - 3 * (x_w + SX(8)), SY(6));
+    lv_obj_set_ext_click_area(b_ref, 12);
     lv_obj_set_style_bg_color(b_ref, lv_color_hex(THEME_BTN_BG), 0);
     lv_obj_add_event_cb(b_ref, on_refresh_click, LV_EVENT_CLICKED, NULL);
     lv_obj_t *lr = lv_label_create(b_ref);
@@ -718,7 +722,7 @@ lv_obj_t * screen_create(void) {
     lv_obj_set_pos(s_lbl_id, SX(210), SY(18));
 
     /* Left column: contacts */
-    int body_y = SY(58);
+    int body_y = SY(64);
     int left_w = SX(260);
     s_contacts_cont = lv_obj_create(s_modal);
     lv_obj_set_size(s_contacts_cont, left_w, LV_VER_RES - body_y - SY(12));
