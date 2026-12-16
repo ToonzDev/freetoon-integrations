@@ -38,6 +38,7 @@ static char s_my_id[20] = "";
 static int  s_registered = 0;
 static char s_active_peer[20] = "";
 static char s_active_nick[36] = "";     /* its nickname (contacts list), shown above the chat */
+static int  s_active_gone = 0;          /* the relay no longer knows it: only deleting is possible */
 static char s_last_marked_peer[20] = "";
 static time_t s_last_marked_mtime = 0;
 
@@ -257,7 +258,7 @@ static void on_msg_kb_close(lv_event_t *e) {
 
 static void on_send_click(lv_event_t *e) {
     (void)e;
-    if (!s_active_peer[0] || !s_ta_msg) return;
+    if (!s_active_peer[0] || !s_ta_msg || s_active_gone) return;
     const char *txt = lv_textarea_get_text(s_ta_msg);
     if (!txt || !txt[0]) return;
     char cmd[640];
@@ -543,6 +544,7 @@ static void load_state_and_refresh(void) {
         lv_obj_clean(s_contacts_cont);
         s_active_peer_blocked = 0;
         s_active_nick[0] = '\0';
+        s_active_gone = 0;
         const char *arr = strstr(buf, "\"contacts\":[");
         const char *p = arr ? strchr(arr, '[') : NULL;
         const char *arr_end = p ? strchr(p, ']') : NULL;
@@ -558,11 +560,13 @@ static void load_state_and_refresh(void) {
                 json_get_str(o0, o1, "id", cid, sizeof(cid));
                 json_get_str(o0, o1, "nick", cnick, sizeof(cnick));
                 int blk = json_get_int(o0, "blocked", 0);
+                int gone = json_get_int(o0, "gone", 0);
                 if (cid[0]) {
                     if (!s_active_peer[0]) snprintf(s_active_peer, sizeof(s_active_peer), "%s", cid);
                     int active = (strcmp(s_active_peer, cid) == 0);
                     if (active) {
                         s_active_peer_blocked = blk;
+                        s_active_gone = gone;
                         snprintf(s_active_nick, sizeof(s_active_nick), "%s", cnick);
                     }
                     snprintf(s_contact_ids[idx], sizeof(s_contact_ids[idx]), "%s", cid);
@@ -574,7 +578,9 @@ static void load_state_and_refresh(void) {
                     lv_obj_add_event_cb(b, on_contact_click, LV_EVENT_SHORT_CLICKED, s_contact_ids[idx]);
                     lv_obj_add_event_cb(b, on_contact_long, LV_EVENT_LONG_PRESSED, s_contact_ids[idx]);
                     lv_obj_t *lb = lv_label_create(b);
-                    lv_label_set_text_fmt(lb, "%s%s", cnick[0] ? cnick : cid, blk ? " [X]" : "");
+                    lv_label_set_text_fmt(lb, "%s%s%s", cnick[0] ? cnick : cid, blk ? " [X]" : "",
+                                          gone ? " (niet actief)" : "");
+                    if (gone) lv_obj_set_style_text_color(lb, lv_color_hex(THEME_TEXT_DIM), 0);
                     lv_label_set_long_mode(lb, LV_LABEL_LONG_DOT);
                     lv_obj_set_width(lb, LV_PCT(95));
                     lv_obj_center(lb);
@@ -596,10 +602,24 @@ static void load_state_and_refresh(void) {
         if (!s_active_peer[0])
             lv_label_set_text(s_lbl_peer, "Geen gesprek gekozen");
         else if (s_active_nick[0] && strcmp(s_active_nick, s_active_peer) != 0)
-            lv_label_set_text_fmt(s_lbl_peer, "%s  (%s)", s_active_nick, s_active_peer);
+            lv_label_set_text_fmt(s_lbl_peer, "%s  (%s)%s", s_active_nick, s_active_peer,
+                                  s_active_gone ? "  - niet meer actief" : "");
         else
-            lv_label_set_text(s_lbl_peer, s_active_peer);
+            lv_label_set_text_fmt(s_lbl_peer, "%s%s", s_active_peer, s_active_gone ? "  - niet meer actief" : "");
         lv_obj_update_layout(s_lbl_peer);
+    }
+    /* A chat the relay no longer knows: messages would go nowhere, so no typing or sending
+     * (long press on it in the list deletes it). It comes back when the user is seen again. */
+    if (s_ta_msg && s_btn_send) {
+        if (s_active_gone) {
+            lv_obj_add_state(s_ta_msg, LV_STATE_DISABLED);
+            lv_obj_add_state(s_btn_send, LV_STATE_DISABLED);
+            lv_textarea_set_placeholder_text(s_ta_msg, "Deze gebruiker bestaat niet meer (houd het gesprek ingedrukt om te verwijderen)");
+        } else {
+            lv_obj_clear_state(s_ta_msg, LV_STATE_DISABLED);
+            lv_obj_clear_state(s_btn_send, LV_STATE_DISABLED);
+            lv_textarea_set_placeholder_text(s_ta_msg, "Typ een versleuteld bericht...");
+        }
     }
     if (s_lbl_block && s_btn_block) {
         if (!s_active_peer[0]) {

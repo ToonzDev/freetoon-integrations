@@ -59,6 +59,8 @@ typedef struct {
     char ed_pk[65];
     char x_pk[65];
     int  blocked;
+    int  gone;          /* the relay no longer knows this id (not seen for 30 days, or removed);
+                           not saved: checked again on every start and every 6 hours */
 } tc_contact_t;
 
 typedef struct {
@@ -607,8 +609,8 @@ static void write_state_file(void) {
     for (int i = 0; i < g_n_contacts; i++) {
         char cn[80];
         json_escape(g_contacts[i].nick, cn, sizeof(cn));
-        fprintf(f, "%s{\"id\":\"%s\",\"nick\":\"%s\",\"blocked\":%d}",
-                i ? "," : "", g_contacts[i].id, cn, g_contacts[i].blocked);
+        fprintf(f, "%s{\"id\":\"%s\",\"nick\":\"%s\",\"blocked\":%d,\"gone\":%d}",
+                i ? "," : "", g_contacts[i].id, cn, g_contacts[i].blocked, g_contacts[i].gone);
     }
     fprintf(f, "],\"directory\":[");
     for (int i = 0; i < g_n_dir; i++) {
@@ -693,7 +695,9 @@ static void add_or_update_contact(const char *id, const char *nick_hint) {
 
 /* A contact's nickname as the relay has it now. It was only fetched when the contact was
  * added, so someone who published a nickname later kept showing as TC-XXXX-XXXX. An empty
- * answer (nickname withdrawn, or no answer) keeps the name we have. 1 when it changed. */
+ * answer (nickname withdrawn, or no answer) keeps the name we have. 1 when it changed.
+ * The same answer says whether the relay still knows the contact: it removes users it has
+ * not seen for 30 days ("user not found"), and messages to them would go nowhere. */
 static int contact_nick_set(tc_contact_t *c, const char *nick) {
     if (!c || !nick || !nick[0] || strcmp(c->nick, nick) == 0) return 0;
     snprintf(c->nick, sizeof(c->nick), "%s", nick);
@@ -704,7 +708,10 @@ static void refresh_contact_nicks(void) {
     for (int i = 0; i < g_n_contacts; i++) {
         char url[256], resp[1024], nick[36] = "";
         snprintf(url, sizeof(url), "%s/v1/key/%s", g_relay_url, g_contacts[i].id);
-        if (http_call("GET", url, NULL, resp, sizeof(resp)) != 0) continue;
+        if (http_call("GET", url, NULL, resp, sizeof(resp)) != 0) continue;   /* no answer: as it was */
+        int gone = strstr(resp, "user not found") != NULL;
+        if (!gone && !strstr(resp, "\"ed_pk\"")) continue;                    /* some other error */
+        if (g_contacts[i].gone != gone) { g_contacts[i].gone = gone; changed = 1; }
         extract_jstr(resp, resp + strlen(resp), "nickname", nick, sizeof(nick));
         changed |= contact_nick_set(&g_contacts[i], nick);
     }
@@ -773,7 +780,13 @@ static void send_text_message(const char *recip_id, const char *text) {
 
     char url[256], resp[256];
     snprintf(url, sizeof(url), "%s/v1/send", g_relay_url);
-    if (http_call("POST", url, body, resp, sizeof(resp)) == 0 && strstr(resp, "\"ok\":true")) {
+    int sent = http_call("POST", url, body, resp, sizeof(resp)) == 0;
+    if (sent && strstr(resp, "recipient not registered")) {   /* removed by the relay: not sent */
+        c->gone = 1;
+        write_state_file();
+    }
+    if (sent && strstr(resp, "\"ok\":true")) {
+        c->gone = 0;
         tc_msg_t m;
         memset(&m, 0, sizeof(m));
         snprintf(m.msg_id, sizeof(m.msg_id), "%s", msg_id);
@@ -814,6 +827,11 @@ static void poll_inbox(void) {
     char *resp = malloc(65536);
     if (!resp) return;
     if (http_call("POST", url, body, resp, 65536) != 0) { free(resp); return; }
+    if (strstr(resp, "user not registered")) {      /* the relay removed us (offline > 30 days) */
+        g_registered = 0;                           /* the next poll registers again, same id */
+        free(resp);
+        return;
+    }
 
     const char *arr = strstr(resp, "\"messages\":[");
     if (!arr) { free(resp); return; }
@@ -868,6 +886,7 @@ static void poll_inbox(void) {
                             pt[ct_len] = '\0';
                             if (!c) { add_or_update_contact(sender_id, snick); c = find_contact(sender_id); }
                             else if (contact_nick_set(c, snick)) save_contacts();
+                            if (c) c->gone = 0;
                             const char *dname = (c && c->nick[0]) ? c->nick : (snick[0] ? snick : sender_id);
                             tc_msg_t m;
                             memset(&m, 0, sizeof(m));

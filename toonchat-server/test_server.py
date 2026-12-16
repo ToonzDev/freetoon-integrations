@@ -98,3 +98,72 @@ def test_register_directory_send_ack_and_block(client):
         "ts": ts, "sig": s_sig2,
     })
     assert r.status_code == 403
+
+
+def _register(client, uid, ed, ed_hex, x_hex, ts):
+    sig = ed.sign(f"register:{uid}:{ed_hex}:{x_hex}:0::{ts}".encode()).hex()
+    r = client.post("/v1/register", json={
+        "id": uid, "ed_pk": ed_hex, "x_pk": x_hex, "discoverable": 0, "nickname": "",
+        "ts": ts, "sig": sig})
+    assert r.status_code == 200
+
+
+def test_inactive_user_is_removed_and_comes_back(client, monkeypatch):
+    uid1, ed1, ed1_hex, _, x1_hex = make_identity()
+    uid2, ed2, ed2_hex, _, x2_hex = make_identity()
+    ts = int(time.time())
+    _register(client, uid1, ed1, ed1_hex, x1_hex, ts)
+    _register(client, uid2, ed2, ed2_hex, x2_hex, ts)
+
+    # user 2 not seen for 31 days
+    import sqlite3
+    with sqlite3.connect(srv.DB_PATH) as conn:
+        conn.execute("UPDATE users SET last_seen = ? WHERE id = ?", (ts - 31 * 86400, uid2))
+    monkeypatch.setattr(srv, "_last_purge", 0)
+
+    assert client.get(f"/v1/key/{uid2}").json()["detail"] == "user not found"
+    assert client.get(f"/v1/key/{uid1}").status_code == 200
+
+    # sending to it: "recipient not registered" (ToonChat shows the chat as no longer active)
+    s_sig = ed1.sign(f"send:{uid1}:{uid2}:msg_00000009:{'a'*64}:{'b'*48}:abcd:{'c'*32}:{ts}".encode()).hex()
+    r = client.post("/v1/send", json={
+        "sender_id": uid1, "recipient_id": uid2, "msg_id": "msg_00000009",
+        "eph_pk": "a" * 64, "nonce": "b" * 48, "ct": "abcd", "mac": "c" * 32, "ts": ts, "sig": s_sig})
+    assert r.status_code == 404 and r.json()["detail"] == "recipient not registered"
+
+    # its own inbox poll: "user not registered" -> the Toon registers again, same id
+    in_sig = ed2.sign(f"inbox:{uid2}:{ts}".encode()).hex()
+    assert client.post("/v1/inbox", json={"id": uid2, "ts": ts, "sig": in_sig}).json()["detail"] == "user not registered"
+    _register(client, uid2, ed2, ed2_hex, x2_hex, ts)
+    assert client.get(f"/v1/key/{uid2}").status_code == 200
+
+
+def test_active_user_is_kept(client, monkeypatch):
+    uid1, ed1, ed1_hex, _, x1_hex = make_identity()
+    ts = int(time.time())
+    _register(client, uid1, ed1, ed1_hex, x1_hex, ts)
+    import sqlite3
+    with sqlite3.connect(srv.DB_PATH) as conn:
+        conn.execute("UPDATE users SET last_seen = ? WHERE id = ?", (ts - 29 * 86400, uid1))
+    # an inbox poll refreshes last_seen (it is older than an hour)
+    in_sig = ed1.sign(f"inbox:{uid1}:{ts}".encode()).hex()
+    assert client.post("/v1/inbox", json={"id": uid1, "ts": ts, "sig": in_sig}).status_code == 200
+    with sqlite3.connect(srv.DB_PATH) as conn:
+        seen = conn.execute("SELECT last_seen FROM users WHERE id = ?", (uid1,)).fetchone()[0]
+    assert seen >= ts
+    monkeypatch.setattr(srv, "_last_purge", 0)
+    assert client.get(f"/v1/key/{uid1}").status_code == 200
+
+
+def test_old_database_gets_last_seen(tmp_path):
+    import sqlite3
+    db = str(tmp_path / "old.db")
+    with sqlite3.connect(db) as conn:
+        conn.execute("CREATE TABLE users (id TEXT PRIMARY KEY, ed_pk TEXT NOT NULL, x_pk TEXT NOT NULL, "
+                     "discoverable INTEGER NOT NULL DEFAULT 0, nickname TEXT NOT NULL DEFAULT '', "
+                     "updated_at INTEGER NOT NULL)")
+        conn.execute("INSERT INTO users VALUES ('TC-0000-0001', 'a', 'b', 0, '', 1234)")
+    srv.init_db(db)
+    srv.init_db(db)   # twice: no error
+    with sqlite3.connect(db) as conn:
+        assert conn.execute("SELECT last_seen FROM users").fetchone()[0] >= int(time.time()) - 5

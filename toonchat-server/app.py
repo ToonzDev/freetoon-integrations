@@ -5,6 +5,11 @@ ToonChat E2EE Relay Server (Privacy-by-Design)
   ephemeral encrypted message envelopes until ACKed (or TTL expires).
 - Verifies Ed25519 signatures on every mutating/inbox request.
 - Never sees plaintext messages, contact lists, or private keys.
+- Forgets users it has not seen for USER_TTL_DAYS (30): a Toon checks its inbox every few
+  seconds, so a user that stays away that long is gone (reinstalled with a new id, or the
+  Toon is off). Its waiting messages go too; senders then get "recipient not registered"
+  and ToonChat shows the chat as no longer active. A Toon that comes back registers again
+  with the same id. Blocks other users set against it are kept.
 """
 
 from __future__ import annotations
@@ -27,6 +32,10 @@ MAX_SKEW_S = 300
 MSG_TTL_S = 7 * 86400
 MAX_INBOX_PER_USER = 200
 MAX_CT_HEX = 8192  # ~4 KB ciphertext
+USER_TTL_S = int(os.environ.get("TOONCHAT_USER_TTL_DAYS", "30")) * 86400
+SEEN_EVERY_S = 3600          # last_seen is written at most once an hour per user
+PURGE_EVERY_S = 600          # inactive users are looked for at most every 10 minutes
+_last_purge = 0
 
 ID_RE = re.compile(r"^TC-[0-9A-F]{4}-[0-9A-F]{4}$")
 HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -72,6 +81,12 @@ def init_db(db_path: str = DB_PATH) -> None:
             )
             """
         )
+        cols = [r[1] for r in conn.execute("PRAGMA table_info(users)")]
+        if "last_seen" not in cols:
+            # Older databases: the 30 days start now. Not from updated_at: a Toon only
+            # registers on start, and one running for months would be removed at once.
+            conn.execute("ALTER TABLE users ADD COLUMN last_seen INTEGER NOT NULL DEFAULT 0")
+            conn.execute("UPDATE users SET last_seen = ?", (int(time.time()),))
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS blocks (
@@ -125,6 +140,34 @@ def verify_sig(ed_pk_hex: str, sig_hex: str, message: str) -> None:
 def purge_expired(conn: sqlite3.Connection) -> None:
     cutoff = int(time.time()) - MSG_TTL_S
     conn.execute("DELETE FROM messages WHERE created_at < ?", (cutoff,))
+    purge_inactive(conn)
+
+
+def delete_user(conn: sqlite3.Connection, user_id: str) -> None:
+    """A user and what is waiting for or from it, and its own blocks (blocks against it stay)."""
+    conn.execute("DELETE FROM messages WHERE recipient_id = ? OR sender_id = ?", (user_id, user_id))
+    conn.execute("DELETE FROM blocks WHERE owner_id = ?", (user_id,))
+    conn.execute("DELETE FROM users WHERE id = ?", (user_id,))
+
+
+def purge_inactive(conn: sqlite3.Connection, force: bool = False) -> int:
+    global _last_purge
+    now = int(time.time())
+    if not force and now - _last_purge < PURGE_EVERY_S:
+        return 0
+    _last_purge = now
+    ids = [r[0] for r in conn.execute("SELECT id FROM users WHERE last_seen < ?", (now - USER_TTL_S,))]
+    for uid in ids:
+        delete_user(conn, uid)
+    return len(ids)
+
+
+def touch_seen(conn: sqlite3.Connection, user_id: str) -> None:
+    now = int(time.time())
+    conn.execute(
+        "UPDATE users SET last_seen = ? WHERE id = ? AND last_seen < ?",
+        (now, user_id, now - SEEN_EVERY_S),
+    )
 
 
 class RegisterReq(BaseModel):
@@ -195,16 +238,17 @@ def register(req: RegisterReq) -> dict:
     with get_db() as conn:
         conn.execute(
             """
-            INSERT INTO users (id, ed_pk, x_pk, discoverable, nickname, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?)
+            INSERT INTO users (id, ed_pk, x_pk, discoverable, nickname, updated_at, last_seen)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(id) DO UPDATE SET
                 ed_pk = excluded.ed_pk,
                 x_pk = excluded.x_pk,
                 discoverable = excluded.discoverable,
                 nickname = excluded.nickname,
-                updated_at = excluded.updated_at
+                updated_at = excluded.updated_at,
+                last_seen = excluded.last_seen
             """,
-            (req.id, req.ed_pk, req.x_pk, disc, nick, now),
+            (req.id, req.ed_pk, req.x_pk, disc, nick, now, now),
         )
         conn.commit()
     return {"ok": True, "id": req.id, "discoverable": disc}
@@ -215,6 +259,8 @@ def get_key(user_id: str) -> dict:
     if not ID_RE.match(user_id):
         raise HTTPException(status_code=400, detail="invalid user_id")
     with get_db() as conn:
+        if purge_inactive(conn):
+            conn.commit()
         row = conn.execute(
             "SELECT id, ed_pk, x_pk, discoverable, nickname FROM users WHERE id = ?",
             (user_id,),
@@ -271,6 +317,7 @@ def send_message(req: SendReq) -> dict:
         raise HTTPException(status_code=400, detail="invalid envelope format")
 
     with get_db() as conn:
+        purge_inactive(conn)          # a recipient gone for 30 days answers "not registered"
         sender = conn.execute("SELECT ed_pk FROM users WHERE id = ?", (req.sender_id,)).fetchone()
         if not sender:
             raise HTTPException(status_code=404, detail="sender not registered")
@@ -283,6 +330,7 @@ def send_message(req: SendReq) -> dict:
             f"{req.eph_pk}:{req.nonce}:{req.ct}:{req.mac}:{req.ts}"
         )
         verify_sig(sender["ed_pk"], req.sig, canonical)
+        touch_seen(conn, req.sender_id)
 
         blocked = conn.execute(
             "SELECT 1 FROM blocks WHERE owner_id = ? AND blocked_id = ?",
@@ -332,6 +380,7 @@ def get_inbox(req: SignedUserReq) -> dict:
         if not user:
             raise HTTPException(status_code=404, detail="user not registered")
         verify_sig(user["ed_pk"], req.sig, f"inbox:{req.id}:{req.ts}")
+        touch_seen(conn, req.id)
         purge_expired(conn)
         conn.commit()
         rows = conn.execute(
@@ -372,6 +421,7 @@ def ack_message(req: AckReq) -> dict:
         if not user:
             raise HTTPException(status_code=404, detail="user not registered")
         verify_sig(user["ed_pk"], req.sig, f"ack:{req.id}:{req.msg_id}:{req.ts}")
+        touch_seen(conn, req.id)
         conn.execute(
             "DELETE FROM messages WHERE recipient_id = ? AND msg_id = ?",
             (req.id, req.msg_id),
@@ -390,6 +440,7 @@ def block_user(req: BlockReq) -> dict:
         if not user:
             raise HTTPException(status_code=404, detail="user not registered")
         verify_sig(user["ed_pk"], req.sig, f"block:{req.id}:{req.target_id}:{req.action}:{req.ts}")
+        touch_seen(conn, req.id)
         if req.action == "block":
             conn.execute(
                 "INSERT OR IGNORE INTO blocks (owner_id, blocked_id, created_at) VALUES (?, ?, ?)",
