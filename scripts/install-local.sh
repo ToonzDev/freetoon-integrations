@@ -34,6 +34,9 @@ tar xzf "$TGZ" -C "$DIR"
 chmod +x "$DIR/$BIN" "$DIR/$BIN".toon1 "$DIR/$BIN".toon2 2>/dev/null || true
 chown -R 0:0 "$DIR" 2>/dev/null || true
 chmod -R go-w "$DIR" 2>/dev/null || true
+# Not from the catalog: FreeToon (integrations-install.sh run) starts apps that
+# left the catalog no more, except those with this marker.
+touch "$DIR/.local"
 
 if grep -q "^$ROW_ID:" /etc/inittab && ! grep -q "^$ROW_ID:.*$DIR/" /etc/inittab; then
     echo "inittab row $ROW_ID belongs to something else - not touching it" >&2; exit 1
