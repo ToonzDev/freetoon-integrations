@@ -20,7 +20,11 @@ FT_PLUGIN_DECLARE_ABI(
     FT_SETTINGS_FIELD(home_light_mode));
 
 #define BASE_DIR    "/mnt/data/integrations/toonchat"
-#define CONF_PATH   BASE_DIR "/toonchat.conf"
+/* Settings live in the data folder, which an uninstall keeps (see toonchat_daemon.c);
+ * up to 1.0.4 they were in BASE_DIR, read as long as the daemon has not moved them yet. */
+#define DATA_DIR    "/mnt/data/integrations-data/toonchat"
+#define CONF_PATH   DATA_DIR "/toonchat.conf"
+#define CONF_OLD    BASE_DIR "/toonchat.conf"
 #define STATE_PATH  BASE_DIR "/state.json"
 #define CMD_TRIG    BASE_DIR "/cmd.trig"
 #define RELOAD_TRIG BASE_DIR "/reload.trig"
@@ -33,6 +37,7 @@ static int  s_notify = 1;
 static char s_my_id[20] = "";
 static int  s_registered = 0;
 static char s_active_peer[20] = "";
+static char s_active_nick[36] = "";     /* its nickname (contacts list), shown above the chat */
 static char s_last_marked_peer[20] = "";
 static time_t s_last_marked_mtime = 0;
 
@@ -81,6 +86,7 @@ static void send_cmd(const char *cmd) {
 
 static void read_config(void) {
     FILE *f = fopen(CONF_PATH, "r");
+    if (!f) f = fopen(CONF_OLD, "r");
     if (!f) return;
     char line[256];
     while (fgets(line, sizeof(line), f)) {
@@ -96,7 +102,8 @@ static void read_config(void) {
 }
 
 static void save_config_and_trigger(void) {
-    mkdir(BASE_DIR, 0755);
+    mkdir("/mnt/data/integrations-data", 0755);
+    mkdir(DATA_DIR, 0700);
     FILE *f = fopen(CONF_PATH, "w");
     if (f) {
         fprintf(f, "relay_url=%s\nnickname=%s\ndiscoverable=%d\ncontacts_only=%d\nnotify=%d\npoll_sec=10\n",
@@ -144,6 +151,77 @@ static void on_contact_click(lv_event_t *e) {
         snprintf(s_active_peer, sizeof(s_active_peer), "%s", id);
         load_state_and_refresh();
     }
+}
+
+/* ---- Long press on a chat on the left: delete it with its messages ---- */
+static lv_obj_t * s_del_modal = NULL;
+static char       s_del_peer[20] = "";
+
+static void on_del_close(lv_event_t *e) {
+    (void)e;
+    if (s_del_modal) { lv_obj_del_async(s_del_modal); s_del_modal = NULL; }
+}
+static void on_del_ok(lv_event_t *e) {
+    (void)e;
+    if (s_del_peer[0]) {
+        char cmd[48];
+        snprintf(cmd, sizeof(cmd), "delete|%s", s_del_peer);
+        send_cmd(cmd);
+        if (strcmp(s_active_peer, s_del_peer) == 0) s_active_peer[0] = '\0';   /* the next one is picked */
+    }
+    on_del_close(NULL);
+}
+static lv_obj_t * del_btn(lv_obj_t *p, const char *text, uint32_t bg, lv_align_t al, lv_event_cb_t cb) {
+    lv_obj_t *b = lv_btn_create(p);
+    lv_obj_set_size(b, SX(220), SY(56));
+    lv_obj_align(b, al, 0, 0);
+    lv_obj_set_style_bg_color(b, lv_color_hex(bg), 0);
+    lv_obj_add_event_cb(b, cb, LV_EVENT_CLICKED, NULL);
+    lv_obj_t *l = lv_label_create(b);
+    lv_label_set_text(l, text);
+    lv_obj_set_style_text_font(l, SF(18), 0);
+    lv_obj_center(l);
+    return b;
+}
+static void on_contact_long(lv_event_t *e) {
+    const char *id = (const char *)lv_event_get_user_data(e);
+    if (!id || !id[0] || s_del_modal || !s_modal) return;
+    snprintf(s_del_peer, sizeof(s_del_peer), "%s", id);
+    s_del_modal = lv_obj_create(s_modal);                  /* backdrop: eats taps behind it */
+    lv_obj_remove_style_all(s_del_modal);
+    lv_obj_set_size(s_del_modal, LV_HOR_RES, LV_VER_RES);
+    lv_obj_set_pos(s_del_modal, 0, 0);
+    lv_obj_set_style_bg_color(s_del_modal, lv_color_hex(0x000000), 0);
+    lv_obj_set_style_bg_opa(s_del_modal, LV_OPA_60, 0);
+    lv_obj_add_flag(s_del_modal, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(s_del_modal, LV_OBJ_FLAG_SCROLLABLE);
+
+    lv_obj_t *p = lv_obj_create(s_del_modal);
+    lv_obj_set_size(p, SX(560), SY(250));
+    lv_obj_center(p);
+    lv_obj_set_style_bg_color(p, lv_color_hex(THEME_CARD_BG), 0);
+    lv_obj_set_style_radius(p, 14, 0);
+    lv_obj_clear_flag(p, LV_OBJ_FLAG_SCROLLABLE);
+
+    lv_obj_t *t = lv_label_create(p);
+    lv_obj_set_width(t, SX(520));
+    lv_label_set_long_mode(t, LV_LABEL_LONG_WRAP);
+    lv_label_set_text_fmt(t, "Gesprek met %s verwijderen?", id);
+    lv_obj_set_style_text_font(t, SF(22), 0);
+    lv_obj_set_style_text_color(t, lv_color_hex(THEME_TEXT_HI), 0);
+    lv_obj_align(t, LV_ALIGN_TOP_LEFT, 0, 0);
+
+    lv_obj_t *b = lv_label_create(p);
+    lv_obj_set_width(b, SX(520));
+    lv_label_set_long_mode(b, LV_LABEL_LONG_WRAP);
+    lv_label_set_text(b, "Alle berichten van dit gesprek worden gewist. Een geblokkeerd contact "
+                         "blijft in de lijst, zodat de blokkade blijft en je die later kunt opheffen.");
+    lv_obj_set_style_text_font(b, SF(16), 0);
+    lv_obj_set_style_text_color(b, lv_color_hex(THEME_TEXT_DIM), 0);
+    lv_obj_align(b, LV_ALIGN_TOP_LEFT, 0, SY(64));
+
+    del_btn(p, "Annuleren", THEME_BTN_BG, LV_ALIGN_BOTTOM_LEFT, on_del_close);
+    del_btn(p, "Verwijderen", 0xdc2626, LV_ALIGN_BOTTOM_RIGHT, on_del_ok);
 }
 
 static void on_block_click(lv_event_t *e) {
@@ -464,6 +542,7 @@ static void load_state_and_refresh(void) {
     if (s_contacts_cont) {
         lv_obj_clean(s_contacts_cont);
         s_active_peer_blocked = 0;
+        s_active_nick[0] = '\0';
         const char *arr = strstr(buf, "\"contacts\":[");
         const char *p = arr ? strchr(arr, '[') : NULL;
         const char *arr_end = p ? strchr(p, ']') : NULL;
@@ -482,14 +561,18 @@ static void load_state_and_refresh(void) {
                 if (cid[0]) {
                     if (!s_active_peer[0]) snprintf(s_active_peer, sizeof(s_active_peer), "%s", cid);
                     int active = (strcmp(s_active_peer, cid) == 0);
-                    if (active) s_active_peer_blocked = blk;
+                    if (active) {
+                        s_active_peer_blocked = blk;
+                        snprintf(s_active_nick, sizeof(s_active_nick), "%s", cnick);
+                    }
                     snprintf(s_contact_ids[idx], sizeof(s_contact_ids[idx]), "%s", cid);
 
                     lv_obj_t *b = lv_btn_create(s_contacts_cont);
                     lv_obj_set_width(b, LV_PCT(100));
                     lv_obj_set_height(b, SY(46));
                     lv_obj_set_style_bg_color(b, lv_color_hex(active ? 0x2563eb : THEME_CARD_BG), 0);
-                    lv_obj_add_event_cb(b, on_contact_click, LV_EVENT_CLICKED, s_contact_ids[idx]);
+                    lv_obj_add_event_cb(b, on_contact_click, LV_EVENT_SHORT_CLICKED, s_contact_ids[idx]);
+                    lv_obj_add_event_cb(b, on_contact_long, LV_EVENT_LONG_PRESSED, s_contact_ids[idx]);
                     lv_obj_t *lb = lv_label_create(b);
                     lv_label_set_text_fmt(lb, "%s%s", cnick[0] ? cnick : cid, blk ? " [X]" : "");
                     lv_label_set_long_mode(lb, LV_LABEL_LONG_DOT);
@@ -509,7 +592,13 @@ static void load_state_and_refresh(void) {
     }
 
     if (s_lbl_peer) {
-        lv_label_set_text(s_lbl_peer, s_active_peer[0] ? s_active_peer : "Geen gesprek gekozen");
+        /* the nickname when the contact has one, with the id after it (names need not be unique) */
+        if (!s_active_peer[0])
+            lv_label_set_text(s_lbl_peer, "Geen gesprek gekozen");
+        else if (s_active_nick[0] && strcmp(s_active_nick, s_active_peer) != 0)
+            lv_label_set_text_fmt(s_lbl_peer, "%s  (%s)", s_active_nick, s_active_peer);
+        else
+            lv_label_set_text(s_lbl_peer, s_active_peer);
         lv_obj_update_layout(s_lbl_peer);
     }
     if (s_lbl_block && s_btn_block) {
@@ -648,6 +737,7 @@ static void on_modal_deleted(lv_event_t *e) {
     s_msg_kb = NULL;
     s_dir_modal = NULL;
     s_cfg_modal = NULL;
+    s_del_modal = NULL;
     s_last_marked_peer[0] = '\0';
     s_last_marked_mtime = 0;
 }

@@ -7,6 +7,11 @@
  * - Encrypts/signs outgoing messages (ephemeral X25519 + XChaCha20-Poly1305 + Ed25519).
  * - Polls inbox, verifies signatures, decrypts, ACKs, supports blocklist & contacts-only mode.
  * - Writes /mnt/data/integrations/toonchat/state.json for toonchat_ui.so and updates home tile.
+ *
+ * Files: what must outlive an uninstall (the identity key, so the TC id stays the same; the
+ * settings, contacts and messages) is in DATA_DIR, /mnt/data/integrations-data/toonchat. The
+ * uninstall only empties the program folder BASE_DIR (integrations-install.sh; "remove <id>
+ * --purge" also clears DATA_DIR). Up to 1.0.4 everything was in BASE_DIR: moved on start.
  */
 
 #define _GNU_SOURCE
@@ -30,11 +35,13 @@
 #include "monocypher.h"
 #include "monocypher-ed25519.h"
 
-#define BASE_DIR        "/mnt/data/integrations/toonchat"
-#define CONF_PATH       BASE_DIR "/toonchat.conf"
-#define KEY_PATH        BASE_DIR "/identity.key"
-#define CONTACTS_PATH   BASE_DIR "/contacts.tsv"
-#define MSGS_PATH       BASE_DIR "/messages.tsv"
+#define BASE_DIR        "/mnt/data/integrations/toonchat"        /* program + runtime files */
+#define DATA_PARENT     "/mnt/data/integrations-data"
+#define DATA_DIR        DATA_PARENT "/toonchat"                   /* kept on uninstall */
+#define CONF_PATH       DATA_DIR "/toonchat.conf"
+#define KEY_PATH        DATA_DIR "/identity.key"
+#define CONTACTS_PATH   DATA_DIR "/contacts.tsv"
+#define MSGS_PATH       DATA_DIR "/messages.tsv"
 #define STATE_PATH      BASE_DIR "/state.json"
 #define CMD_TRIG_PATH   BASE_DIR "/cmd.trig"
 #define RELOAD_TRIG     BASE_DIR "/reload.trig"
@@ -684,6 +691,26 @@ static void add_or_update_contact(const char *id, const char *nick_hint) {
     }
 }
 
+/* A contact's nickname as the relay has it now. It was only fetched when the contact was
+ * added, so someone who published a nickname later kept showing as TC-XXXX-XXXX. An empty
+ * answer (nickname withdrawn, or no answer) keeps the name we have. 1 when it changed. */
+static int contact_nick_set(tc_contact_t *c, const char *nick) {
+    if (!c || !nick || !nick[0] || strcmp(c->nick, nick) == 0) return 0;
+    snprintf(c->nick, sizeof(c->nick), "%s", nick);
+    return 1;
+}
+static void refresh_contact_nicks(void) {
+    int changed = 0;
+    for (int i = 0; i < g_n_contacts; i++) {
+        char url[256], resp[1024], nick[36] = "";
+        snprintf(url, sizeof(url), "%s/v1/key/%s", g_relay_url, g_contacts[i].id);
+        if (http_call("GET", url, NULL, resp, sizeof(resp)) != 0) continue;
+        extract_jstr(resp, resp + strlen(resp), "nickname", nick, sizeof(nick));
+        changed |= contact_nick_set(&g_contacts[i], nick);
+    }
+    if (changed) { save_contacts(); write_state_file(); }
+}
+
 static void send_block_to_relay(const char *target_id, int block) {
     long ts = (long)time(NULL);
     const char *act = block ? "block" : "unblock";
@@ -840,6 +867,7 @@ static void poll_inbox(void) {
                                          msg_id, mts, ct, ct_len, mac, pt) == 0) {
                             pt[ct_len] = '\0';
                             if (!c) { add_or_update_contact(sender_id, snick); c = find_contact(sender_id); }
+                            else if (contact_nick_set(c, snick)) save_contacts();
                             const char *dname = (c && c->nick[0]) ? c->nick : (snick[0] ? snick : sender_id);
                             tc_msg_t m;
                             memset(&m, 0, sizeof(m));
@@ -877,6 +905,7 @@ static void poll_inbox(void) {
 }
 
 static void search_directory(const char *q) {
+    int nick_changed = 0;
     g_n_dir = 0;
     char safe_q[40];
     size_t o = 0;
@@ -906,11 +935,51 @@ static void search_directory(const char *q) {
             extract_jstr(o0, o1, "nickname", d->nick, sizeof(d->nick));
             extract_jstr(o0, o1, "ed_pk", d->ed_pk, sizeof(d->ed_pk));
             extract_jstr(o0, o1, "x_pk", d->x_pk, sizeof(d->x_pk));
-            if (d->id[0] && strcmp(d->id, g_my_id) != 0) g_n_dir++;
+            if (d->id[0] && strcmp(d->id, g_my_id) != 0) {
+                if (contact_nick_set(find_contact(d->id), d->nick)) nick_changed = 1;   /* a contact found by name */
+                g_n_dir++;
+            }
             p = o1 + 1;
         }
     }
+    if (nick_changed) save_contacts();
     write_state_file();
+}
+
+/* "delete|<id>" (long press on a chat): its messages go, and the contact too unless it is
+ * blocked - the block must stay, and without the contact it could not be lifted on the Toon. */
+static void delete_chat(const char *peer) {
+    if (!peer[0]) return;
+    int n = 0, unread = 0;
+    for (int i = 0; i < g_n_msgs; i++) {
+        tc_msg_t *m = &g_msgs[i];
+        if (strcmp(m->peer_id, peer) == 0) {
+            if (!m->outgoing && !m->read) clear_popup(m->msg_id);   /* its FreeToon notice too */
+            continue;
+        }
+        if (!m->outgoing && !m->read) unread++;
+        if (n != i) g_msgs[n] = *m;
+        n++;
+    }
+    g_n_msgs = n;
+    save_messages();
+    tc_contact_t *c = find_contact(peer);
+    if (c && !c->blocked) {
+        int k = (int)(c - g_contacts);
+        memmove(&g_contacts[k], &g_contacts[k + 1], sizeof(g_contacts[0]) * (size_t)(g_n_contacts - k - 1));
+        g_n_contacts--;
+        save_contacts();
+    }
+    g_unread = unread;
+    write_state_file();
+    if (g_unread > 0) {
+        char val[32];
+        snprintf(val, sizeof(val), "%d nieuw", g_unread);
+        post_to_freetoon("ToonChat", val, g_my_id);
+    } else {
+        post_to_freetoon("ToonChat", g_registered ? "Online" : "Offline", g_my_id);
+    }
+    fprintf(stderr, "[toonchat] deleted the chat with %s\n", peer);
 }
 
 static void handle_cmd_trig(void) {
@@ -939,6 +1008,8 @@ static void handle_cmd_trig(void) {
             if (c) { c->blocked = 0; save_contacts(); }
             send_block_to_relay(line + 8, 0);
             write_state_file();
+        } else if (strncmp(line, "delete|", 7) == 0) {
+            delete_chat(line + 7);
         } else if (strncmp(line, "search|", 7) == 0) {
             search_directory(line + 7);
         } else if (strcmp(line, "register") == 0) {
@@ -1017,6 +1088,44 @@ static int run_bench(void) {
     return 0;
 }
 
+/* Copy src to dst (for a rename across file systems); 0 when done. */
+static int copy_file(const char *src, const char *dst) {
+    FILE *in = fopen(src, "rb");
+    if (!in) return -1;
+    FILE *out = fopen(dst, "wb");
+    if (!out) { fclose(in); return -1; }
+    char buf[4096];
+    size_t n;
+    int ok = 1;
+    while ((n = fread(buf, 1, sizeof buf, in)) > 0)
+        if (fwrite(buf, 1, n, out) != n) { ok = 0; break; }
+    if (ferror(in)) ok = 0;
+    fclose(in);
+    if (fclose(out) != 0) ok = 0;
+    if (!ok) { unlink(dst); return -1; }
+    return 0;
+}
+
+/* The data folder, and the files of 1.0.4 and older moved into it from the program folder
+ * (which an uninstall deletes). A file already in DATA_DIR wins: it is never overwritten. */
+static void data_dir_prepare(void) {
+    static const char *const FILES[] = { "identity.key", "toonchat.conf", "contacts.tsv", "messages.tsv" };
+    mkdir(DATA_PARENT, 0755);
+    mkdir(DATA_DIR, 0700);                       /* the private key is in here */
+    for (size_t i = 0; i < sizeof FILES / sizeof FILES[0]; i++) {
+        char from[160], to[160];
+        snprintf(from, sizeof from, "%s/%s", BASE_DIR, FILES[i]);
+        snprintf(to, sizeof to, "%s/%s", DATA_DIR, FILES[i]);
+        if (access(from, F_OK) != 0 || access(to, F_OK) == 0) continue;
+        if (rename(from, to) == 0 || (copy_file(from, to) == 0 && unlink(from) == 0)) {
+            if (i == 0) chmod(to, 0600);
+            fprintf(stderr, "[toonchat] moved %s to %s\n", FILES[i], DATA_DIR);
+        } else {
+            fprintf(stderr, "[toonchat] could not move %s to %s; using a new file there\n", FILES[i], DATA_DIR);
+        }
+    }
+}
+
 int main(int argc, char **argv) {
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--bench") == 0) return run_bench();
@@ -1025,6 +1134,7 @@ int main(int argc, char **argv) {
     signal(SIGINT, on_signal);
     signal(SIGTERM, on_signal);
     mkdir(BASE_DIR, 0755);
+    data_dir_prepare();
 
     if (load_or_create_identity(KEY_PATH) != 0) {
         fprintf(stderr, "[toonchat] failed to load/create identity\n");
@@ -1039,11 +1149,13 @@ int main(int argc, char **argv) {
             g_my_id, g_relay_url, g_discoverable);
 
     register_with_relay();
+    refresh_contact_nicks();
     write_state_file();
     post_to_freetoon("ToonChat", g_registered ? "Online" : "Offline", g_my_id);
 
     time_t last_poll = 0;
     time_t last_tile = time(NULL);
+    time_t last_nicks = time(NULL);
     while (g_running) {
         time_t now = time(NULL);
         struct stat st;
@@ -1064,6 +1176,10 @@ int main(int argc, char **argv) {
         if (now - last_poll >= g_poll_sec) {
             poll_inbox();
             last_poll = time(NULL);
+        }
+        if (now - last_nicks >= 6 * 3600) {             /* nicknames published or changed since */
+            refresh_contact_nicks();
+            last_nicks = now;
         }
         if (now - last_tile >= 30) {
             if (g_unread > 0) {

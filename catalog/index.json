@@ -125,7 +125,7 @@
     {
       "id": "toonchat",
       "name": "ToonChat (E2EE)",
-      "version": "1.0.4",
+      "version": "1.0.5",
       "description": "End-to-end versleutelde tekstberichten tussen Toons via de VM-relay (X25519 + XChaCha20-Poly1305 + Ed25519), met opt-in bijnaamgids en blokkeeroptie.",
       "url": "https://raw.githubusercontent.com/ToonzDev/freetoon-integrations/main/packages/toonchat.tgz"
     },
