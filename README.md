@@ -30,6 +30,20 @@ freetoon-integrations/
 1. Create a new folder under `integrations/<id>/`.
 2. Add a `manifest.json` describing the integration, its binary, tile settings, and optional detail screen.
 3. Run `./scripts/package.sh` to produce `packages/<id>.tgz`.
-4. Add the entry to `catalog/index.json`.
+4. Add the entry to `catalog/index.json`, with a `category` (see below).
 5. Submit a pull request.
+
+### Category
+
+Every catalog entry has a `category`. The Marktplaats window in FreeToon groups the apps by it. One of:
+
+| `category` | FreeToon shows (NL) | For |
+|---|---|---|
+| `home` | Slim huis | Controlling and linking devices in the house: Home Assistant, Domoticz, Matter, a doorbell |
+| `climate` | Klimaat & energie | Heating, cooling, ventilation, solar panels, temperature logs |
+| `info` | Nieuws & info | News, traffic, trains, alerts, parcels, calendar |
+| `leisure` | Vrije tijd | Music, games, hobby, chat |
+| `money` | Geld | Prices and stocks |
+
+An entry without a `category`, or with another word, is shown under "Overige" (other). Put `category` before `url` and keep the entry readable; an older FreeToon ignores the field.
 
