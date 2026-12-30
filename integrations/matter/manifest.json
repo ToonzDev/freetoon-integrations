@@ -1,7 +1,8 @@
 {
   "id": "matter",
   "name": "Matter Bridge",
-  "version": "1.0.0",
+  "version": "1.1.0",
+  "only_toon": "2",
   "binary": "freetoon-app-matter",
   "args": [],
   "service_id": "matter",
@@ -19,6 +20,6 @@
     "library": "matter_ui.so",
     "entry": "screen_create"
   },
-  "description": "Koppelscherm voor de Matter Bridge: QR-code en koppelcode voor Apple Woning of Google Home, apparaten kiezen, service herstarten en koppeling wissen. Vereist de Matter Bridge-service (Toon 2).",
+  "description": "Deel de thermostaat en energiemeter van je Toon met Apple Woning, Google Home en andere Matter-apps. De Matter Bridge zelf komt vanzelf mee (42 MB downloaden, 320 MB ruimte nodig). Alleen voor de Toon 2.",
   "license": "MIT"
 }

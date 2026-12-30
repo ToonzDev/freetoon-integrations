@@ -180,6 +180,7 @@ void mb_default_paths(mb_paths_t * p) {
     p->pidfile = MB_PID_PATH;
     p->service_log = MB_SERVICE_LOG;
     p->action = MB_ACTION_PATH;
+    p->progress = MB_PROGRESS_PATH;
     p->script = NULL;
 }
 
@@ -188,6 +189,7 @@ const char * mb_action_name(mb_action_t a) {
     case MB_ACT_START: return "start";
     case MB_ACT_RESTART: return "restart";
     case MB_ACT_RESET: return "reset";
+    case MB_ACT_INSTALL: return "install";
     default: return "idle";
     }
 }
@@ -197,6 +199,7 @@ mb_action_t mb_action_from_name(const char * s) {
     if (!strcmp(s, "start")) return MB_ACT_START;
     if (!strcmp(s, "restart")) return MB_ACT_RESTART;
     if (!strcmp(s, "reset")) return MB_ACT_RESET;
+    if (!strcmp(s, "install")) return MB_ACT_INSTALL;
     return MB_ACT_IDLE;
 }
 
@@ -366,10 +369,19 @@ void mb_snapshot_load(mb_snapshot_t * s, const mb_paths_t * p, int en) {
         s->action = s->daemon_alive ? mb_action_from_name(mj_str(mj_get(act, "action"), "")) : MB_ACT_IDLE;
         s->last_action = mb_action_from_name(mj_str(mj_get(act, "last_action"), ""));
         s->last_failed = mj_is_true(mj_get(act, "last_failed"));
+        s->last_code = (int)mj_num(mj_get(act, "last_code"), 0);
         s->last_done = (long long)mj_num(mj_get(act, "last_done"), 0);
         copy(s->last_message, sizeof s->last_message, mj_str(mj_get(act, "last_message"), ""));
         s->autostart_paused = mj_is_true(mj_get(act, "autostart_paused"));
         mj_free(act);
+    }
+    if (s->action == MB_ACT_INSTALL && (text = mb_read_file(p->progress)) != NULL) {
+        int pct = 0;
+        if (sscanf(text, "download %d", &pct) == 1)
+            s->setup_percent = pct < 0 ? 0 : pct > 100 ? 100 : pct;
+        else
+            s->setup_unpacking = 1;
+        free(text);
     }
     mj_free(status);
 }
@@ -422,6 +434,20 @@ int mb_set_selected(const char * prefs_path, const char * id, int on) {
     int rc = mb_write_atomic(prefs_path, out, 1);
     free(out);
     return rc;
+}
+
+int mb_bridge_outdated(const char * installed, const char * package) {
+    char * want = mb_read_file(package);
+    char * have = mb_read_file(installed);
+    int old = want != NULL;                    /* no package file: nothing to compare with */
+    if (want && have) {
+        want[strcspn(want, "\r\n")] = 0;
+        have[strcspn(have, "\r\n")] = 0;
+        old = strcmp(want, have) != 0;
+    }
+    free(want);
+    free(have);
+    return old;
 }
 
 int mb_send_command(const char * path, const char * command) {

@@ -1,10 +1,12 @@
 /*
  * matter_logic.h - shared by the Matter daemon and its UI plugin.
  *
- * The Matter Bridge itself is the Node service of the Matter Bridge ToonStore
- * app (ToonSoftwareCollective/matterbridge), installed in
- * /mnt/data/tsc/matter-service and controlled with toon-matter-service.sh.
- * This integration does not reimplement it; it reads the files the bridge
+ * The bridge itself (Node.js + Matterbridge) comes from the Matter Bridge
+ * ToonStore app (ToonSoftwareCollective/matterbridge). It lives in
+ * /mnt/data/tsc/matter-service, is controlled with toon-matter-service.sh and
+ * is put there by bridge/matter-setup.sh of this package, which the daemon
+ * runs when it is missing or older than the package (Toon 2 only: Node.js
+ * does not run on a Toon 1). The daemon and the screen read the files the bridge
  * already writes and writes the device choice the bridge already reads:
  *
  *   status   /var/volatile/tmp/toon-matter-bridge/status.json
@@ -39,6 +41,20 @@
 #define MB_SERVICE_SCRIPT   "/qmf/bin/toon-matter-service.sh"
 #define MB_SERVICE_SCRIPT2  "/mnt/data/tsc/matter-service/toon-matter-service.sh"
 
+/* The bridge's installer and what it leaves behind. */
+#define MB_SETUP_SCRIPT     MB_APP_DIR "/bridge/matter-setup.sh"
+#define MB_SETUP_VERSION    MB_APP_DIR "/bridge/VERSION"
+#define MB_BRIDGE_VERSION   "/mnt/data/tsc/matter-service/freetoon-version"
+#define MB_PROGRESS_PATH    MB_RUN_DIR "/progress"      /* "download 37", "unpack 0", ... */
+#define MB_OWN_MARK         "FreeToon-Matter-Service:"  /* in our toon-matter-service.sh */
+
+/* matter-setup.sh's exit codes */
+#define MB_SETUP_NOT_HERE   10
+#define MB_SETUP_NO_ROOM    11
+#define MB_SETUP_DOWNLOAD   12
+#define MB_SETUP_CHECKSUM   13
+#define MB_SETUP_UNPACK     14
+
 #define MB_PREFS_SCHEMA     "nl.toon.matter-bridge/preferences-v1"
 #define MB_THERMOSTAT_ID    "toon-thermostat"
 #define MB_ENERGY_ID        "toon-energy-meter"
@@ -56,6 +72,7 @@ typedef enum {
     MB_ACT_START,           /* daemon (re)starts a stopped service on its own */
     MB_ACT_RESTART,         /* asked from the screen */
     MB_ACT_RESET,           /* commissioning reset, asked from the screen */
+    MB_ACT_INSTALL,         /* the bridge's files: missing or older than this package */
 } mb_action_t;
 
 typedef enum { MB_KIND_THERMOSTAT = 0, MB_KIND_ENERGY, MB_KIND_CLIMATE } mb_kind_t;
@@ -98,7 +115,10 @@ typedef struct {
     mb_action_t  last_action;            /* last finished */
     int          last_failed;
     long long    last_done;              /* unix s */
+    int          last_code;              /* exit code of the last action */
     char         last_message[160];
+    int          setup_unpacking;        /* installing: past the download */
+    int          setup_percent;          /* installing: download 0..100 */
     int          autostart_paused;       /* daemon gave up restarting for a while */
 } mb_snapshot_t;
 
@@ -111,6 +131,7 @@ typedef struct {
     const char * pidfile;
     const char * service_log;
     const char * action;
+    const char * progress;
     const char * script;      /* NULL: look for MB_SERVICE_SCRIPT, then ..._SCRIPT2 */
 } mb_paths_t;
 
@@ -123,11 +144,15 @@ void         mb_snapshot_load(mb_snapshot_t * s, const mb_paths_t * p, int en);
  * atomically (other devices' entries are kept). 0 on success. */
 int          mb_set_selected(const char * prefs_path, const char * id, int on);
 
-/* The UI's request to the daemon: "restart" or "reset". 0 on success. */
+/* The UI's request to the daemon: "restart", "reset" or "install". 0 on success. */
 int          mb_send_command(const char * path, const char * command);
 
 /* "34970112332" -> "3497-011-2332" (4-3-4, as Apple Home and Google Home show it). */
 void         mb_format_code(const char * code, char * out, size_t n);
+
+/* 1 when the bridge that is installed is not the one of this package (missing
+ * version file or another version). `installed` / `package` are the paths. */
+int          mb_bridge_outdated(const char * installed, const char * package);
 
 /* Liveness of a process by pid file / pid. */
 int          mb_pid_from_file(const char * path);

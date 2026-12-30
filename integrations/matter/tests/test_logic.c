@@ -79,6 +79,7 @@ static mb_paths_t paths(void) {
     p.pidfile = strdup(path("service.pid"));
     p.service_log = strdup(path("service.log"));
     p.action = strdup(path("action.json"));
+    p.progress = strdup(path("progress"));
     p.script = strdup(path("service.sh"));
     return p;
 }
@@ -162,6 +163,41 @@ static void test_snapshot(void) {
     put("action.json", "{\"daemon_pid\":999999,\"action\":\"reset\"}");
     mb_snapshot_load(&s, &p, 0);
     CHECK(!s.daemon_alive && s.action == MB_ACT_IDLE);
+}
+
+static void test_install(void) {
+    mb_paths_t p = paths();
+    mb_snapshot_t s;
+    char act[256];
+    CHECK(mb_action_from_name(mb_action_name(MB_ACT_INSTALL)) == MB_ACT_INSTALL);
+
+    /* progress counts only while the daemon installs */
+    put("progress", "download 37\n");
+    snprintf(act, sizeof act, "{\"daemon_pid\":%d,\"action\":\"install\"}", (int)getpid());
+    put("action.json", act);
+    mb_snapshot_load(&s, &p, 0);
+    CHECK(s.action == MB_ACT_INSTALL && s.setup_percent == 37 && !s.setup_unpacking);
+    put("progress", "download 140\n");
+    mb_snapshot_load(&s, &p, 0);
+    CHECK(s.setup_percent == 100);
+    put("progress", "unpack 1\n");
+    mb_snapshot_load(&s, &p, 0);
+    CHECK(s.setup_unpacking);
+    snprintf(act, sizeof act, "{\"daemon_pid\":%d,\"action\":\"idle\",\"last_action\":\"install\","
+             "\"last_failed\":true,\"last_code\":%d}", (int)getpid(), MB_SETUP_NO_ROOM);
+    put("action.json", act);
+    mb_snapshot_load(&s, &p, 0);
+    CHECK(s.action == MB_ACT_IDLE && !s.setup_unpacking && s.last_action == MB_ACT_INSTALL
+          && s.last_failed && s.last_code == MB_SETUP_NO_ROOM);
+
+    /* the bridge of another version of the package is replaced */
+    put("have", "1.1.0\n");
+    put("want", "1.1.0\r\n");
+    CHECK(mb_bridge_outdated(path("have"), path("want")) == 0);
+    put("want", "1.1.1\n");
+    CHECK(mb_bridge_outdated(path("have"), path("want")) == 1);
+    CHECK(mb_bridge_outdated(path("no-such"), path("want")) == 1);
+    CHECK(mb_bridge_outdated(path("have"), path("no-such")) == 0);
 }
 
 static void test_prefs(void) {
@@ -251,6 +287,7 @@ int main(void) {
     test_json();
     test_format();
     test_snapshot();
+    test_install();
     test_prefs();
     test_command();
     char rm[300];

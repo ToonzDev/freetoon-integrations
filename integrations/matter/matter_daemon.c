@@ -2,24 +2,27 @@
  * matter_daemon.c - FreeToon integration daemon for the Matter Bridge.
  *
  * Runs from /etc/inittab (respawn row written by integrations-install.sh)
- * next to toonui and does three things:
+ * next to toonui (ReToon: from a respawn loop) and does this:
+ *
+ *   0. Installs the bridge itself (bridge/matter-setup.sh, about 42 MB to
+ *      download) when it is missing or older than this package.
  *
  *   1. Tile: notifies BoxTalk service "matter" (127.0.0.1:1337) with <value>
  *      and <subtitle>, posts the same to toonui's local API (:10081) and keeps
  *      /mnt/data/integrations/matter/state.json for toonui's boot.
  *
- *   2. Keeps the bridge running. The Matter Bridge ToonStore app starts its
- *      Node service from /etc/rc5.d/S99toon-matter at boot, but nothing
- *      restarts it after a crash (the Toon has little RAM; Node is the OOM
+ *   2. Starts the bridge after a boot and keeps it running: nothing else
+ *      does on either firmware (only the ToonStore app has a boot link, and
+ *      that does not restart it after a crash; the Toon has little RAM; Node is the OOM
  *      killer's preferred victim by design). When the service has been down
  *      for 45 s this daemon runs `toon-matter-service.sh start`, with a back-
  *      off: three tries two minutes apart, then one every 30 minutes.
  *
  *   3. Runs what the screen asks for (command file MB_COMMAND_PATH):
  *        restart   toon-matter-service.sh stop + start
- *        reset     stop, `toon-matter-service.sh cli --bridge --reset`
- *                  (Matterbridge's own "remove the commissioning information"),
- *                  start again with the same pairing code
+ *        reset     toon-matter-service.sh stop + unpair + start: forgets every
+ *                  pairing, keeps the pairing code
+ *        install   matter-setup.sh again, without waiting for the next try
  *      Progress and the outcome go to MB_ACTION_PATH for the screen. While an
  *      action runs, (2) stays out of the way.
  *
@@ -61,6 +64,8 @@
 #define RETRY_SHORT_S     120
 #define RETRY_LONG_S      1800
 #define SHORT_TRIES       3
+#define SETUP_RETRY_S     900     /* the download failed: next try */
+#define SETUP_RETRY_LONG_S 21600  /* no room and the like: only a user can change that */
 #define HEALTHY_RESET_S   600     /* running this long clears the try counter */
 
 static volatile sig_atomic_t g_running = 1;
@@ -223,9 +228,12 @@ static pid_t       g_child;
 static time_t      g_child_started;
 static mb_action_t g_last_action = MB_ACT_IDLE;
 static int         g_last_failed;
+static int         g_last_code;
 static time_t      g_last_done;
 static char        g_last_message[160];
 static int         g_autostart_paused;
+static time_t      g_next_setup;           /* earliest next installation of the bridge */
+static int         g_start_now;            /* just installed: start without the grace time */
 
 static void write_action_state(void) {
     char json[512], msg[200];
@@ -234,35 +242,34 @@ static void write_action_state(void) {
     for (char * c = msg; *c; c++) if (*c == '"' || *c == '\\' || (unsigned char)*c < 0x20) *c = ' ';
     snprintf(json, sizeof json,
              "{\"daemon_pid\":%d,\"action\":\"%s\",\"action_started\":%lld,\"last_action\":\"%s\","
-             "\"last_failed\":%s,\"last_done\":%lld,\"last_message\":\"%s\",\"autostart_paused\":%s}\n",
+             "\"last_failed\":%s,\"last_code\":%d,\"last_done\":%lld,\"last_message\":\"%s\",\"autostart_paused\":%s}\n",
              (int)getpid(), mb_action_name(g_action), (long long)(g_action ? g_child_started : 0),
-             mb_action_name(g_last_action), g_last_failed ? "true" : "false", (long long)g_last_done, msg,
+             mb_action_name(g_last_action), g_last_failed ? "true" : "false", g_last_code, (long long)g_last_done, msg,
              g_autostart_paused ? "true" : "false");
     if (mb_secure_dir(MB_RUN_DIR) != 0) { logf_("%s is not a safe directory, not writing", MB_RUN_DIR); return; }
     if (mb_write_atomic(MB_ACTION_PATH, json, 0) != 0) logf_("cannot write %s: %s", MB_ACTION_PATH, strerror(errno));
 }
 
-static int action_timeout(mb_action_t a) { return a == MB_ACT_RESET ? 420 : 120; }
+static int action_timeout(mb_action_t a) { return a == MB_ACT_INSTALL ? 5400 : 120; }
 
 static int start_action(mb_action_t a, const char * script) {
-    /* $1 is the service script. `cli --bridge --reset` runs Matterbridge in the
-     * foreground once: it clears the fabrics, sessions and commissioning data
-     * of the bridge and exits. The passcode and discriminator are fixed in the
-     * service script, so the pairing code stays the same. */
+    /* $1 is the service script. `unpair` deletes the bridge's fabrics, sessions
+     * and commissioning data; the pairing code stays the same. */
     static const char * const scripts[] = {
         [MB_ACT_START]   = "\"$1\" start",
         [MB_ACT_RESTART] = "\"$1\" stop; \"$1\" start",
         [MB_ACT_RESET]   = "\"$1\" stop || exit 3\n"
-                           "\"$1\" cli --bridge --reset; rc=$?\n"
+                           "\"$1\" unpair; rc=$?\n"
                            "\"$1\" start || exit 4\n"
                            "exit $rc",
+        [MB_ACT_INSTALL] = "/bin/sh \"$1\" install",
     };
     /* The lock outlives this daemon if init respawns it mid-job; the next
      * daemon then leaves the service alone until the job is gone. */
     static const char lock_wrap[] =
         "echo $$ > " BUSY_PATH "; trap 'rm -f " BUSY_PATH "' EXIT\n%s\n";
     char job[512];
-    snprintf(job, sizeof job, lock_wrap, a > MB_ACT_IDLE && a <= MB_ACT_RESET ? scripts[a] : "exit 2");
+    snprintf(job, sizeof job, lock_wrap, a > MB_ACT_IDLE && a <= MB_ACT_INSTALL ? scripts[a] : "exit 2");
     if (g_action != MB_ACT_IDLE || a == MB_ACT_IDLE || !script || !script[0]) return -1;
     pid_t pid = fork();
     if (pid < 0) { logf_("fork failed: %s", strerror(errno)); return -1; }
@@ -288,12 +295,18 @@ static int start_action(mb_action_t a, const char * script) {
     return 0;
 }
 
-static void finish_action(int failed, const char * message) {
+static void finish_action(int failed, int code, const char * message) {
     logf_("%s %s%s%s", mb_action_name(g_action), failed ? "failed" : "done", message[0] ? ": " : "", message);
     g_last_action = g_action;
     g_last_failed = failed;
+    g_last_code = code;
     g_last_done = time(NULL);
     snprintf(g_last_message, sizeof g_last_message, "%s", message);
+    if (g_action == MB_ACT_INSTALL) {
+        int again = code == MB_SETUP_NOT_HERE || code == MB_SETUP_NO_ROOM ? SETUP_RETRY_LONG_S : SETUP_RETRY_S;
+        g_next_setup = failed ? g_last_done + again : 0;
+        if (!failed) g_start_now = 1;
+    }
     g_action = MB_ACT_IDLE;
     g_child = 0;
     write_action_state();
@@ -310,17 +323,17 @@ static void poll_action(time_t now) {
         else if (WIFEXITED(st) && WEXITSTATUS(st) == 4) snprintf(msg, sizeof msg, "start failed");
         else if (WIFEXITED(st) && WEXITSTATUS(st) != 0) snprintf(msg, sizeof msg, "exit code %d", WEXITSTATUS(st));
         else if (WIFSIGNALED(st)) snprintf(msg, sizeof msg, "killed by signal %d", WTERMSIG(st));
-        finish_action(failed, msg);
+        finish_action(failed, WIFEXITED(st) ? WEXITSTATUS(st) : -1, msg);
         return;
     }
-    if (r < 0 && errno == ECHILD) { finish_action(1, "lost the child process"); return; }
+    if (r < 0 && errno == ECHILD) { finish_action(1, -1, "lost the child process"); return; }
     if (now - g_child_started > action_timeout(g_action)) {
         logf_("%s: no result after %d s, stopping it", mb_action_name(g_action), action_timeout(g_action));
         kill(-g_child, SIGKILL);
         kill(g_child, SIGKILL);
         waitpid(g_child, &st, 0);
         unlink(BUSY_PATH);
-        finish_action(1, "timed out");
+        finish_action(1, -1, "timed out");
     }
 }
 
@@ -338,13 +351,17 @@ static void read_command(const char * script) {
     if (!text) return;
     text[strcspn(text, "\r\n")] = 0;
     mb_action_t a = mb_action_from_name(text);
-    if (a != MB_ACT_RESTART && a != MB_ACT_RESET) logf_("ignoring unknown command '%.32s'", text);
+    if (a != MB_ACT_RESTART && a != MB_ACT_RESET && a != MB_ACT_INSTALL) logf_("ignoring unknown command '%.32s'", text);
     else if (g_action != MB_ACT_IDLE) logf_("ignoring '%s': %s still running", text, mb_action_name(g_action));
     else if (foreign_job_running()) logf_("ignoring '%s': an earlier job is still running", text);
-    else if (!script[0]) {
+    else if (a == MB_ACT_INSTALL) {
+        logf_("command from the screen: %s", text);
+        start_action(a, MB_SETUP_SCRIPT);
+    } else if (!script[0]) {
         logf_("ignoring '%s': toon-matter-service.sh not found", text);
         g_last_action = a;
         g_last_failed = 1;
+        g_last_code = -1;
         g_last_done = time(NULL);
         snprintf(g_last_message, sizeof g_last_message, "toon-matter-service.sh not found");
         write_action_state();
@@ -361,8 +378,28 @@ static void read_command(const char * script) {
 static time_t g_down_since, g_next_try, g_up_since;
 static int    g_tries;
 
+/* The bridge's own files: missing, from another version of this package, or
+ * the ToonStore app's (0.2.1 does not keep running; matter-setup.sh repairs it
+ * and keeps the pairing). */
+static int setup_needed(const mb_snapshot_t * s) {
+    if (access(MB_SETUP_SCRIPT, R_OK) != 0) return 0;
+    if (s->service == MB_SVC_MISSING) return 1;
+    if (mb_bridge_outdated(MB_BRIDGE_VERSION, MB_SETUP_VERSION)) return 1;
+    /* reinstalled from the ToonStore since then? */
+    char * text = mb_read_file(MB_SERVICE_SCRIPT2);
+    int theirs = text && !strstr(text, MB_OWN_MARK);
+    free(text);
+    return theirs;
+}
+
 static void supervise(const mb_snapshot_t * s, time_t now) {
     if (g_action != MB_ACT_IDLE || foreign_job_running()) { g_down_since = 0; return; }
+    if (now >= g_next_setup && setup_needed(s)) {
+        logf_("installing the bridge (%s)", s->service == MB_SVC_MISSING ? "missing" : "another version");
+        g_next_setup = now + SETUP_RETRY_S;             /* also when it cannot start */
+        start_action(MB_ACT_INSTALL, MB_SETUP_SCRIPT);
+        return;
+    }
     if (s->service == MB_SVC_RUNNING || s->service == MB_SVC_STARTING) {
         g_down_since = 0;
         if (s->service == MB_SVC_RUNNING) {
@@ -378,7 +415,8 @@ static void supervise(const mb_snapshot_t * s, time_t now) {
     g_up_since = 0;
     if (s->service != MB_SVC_STOPPED) return;           /* not installed: nothing to start */
     if (!g_down_since) { g_down_since = now; logf_("bridge is not running"); }
-    if (now - g_down_since < DOWN_GRACE_S || now < g_next_try) return;
+    if (g_start_now) { g_start_now = 0; g_tries = 0; }
+    else if (now - g_down_since < DOWN_GRACE_S || now < g_next_try) return;
     g_tries++;
     g_next_try = now + (g_tries < SHORT_TRIES ? RETRY_SHORT_S : RETRY_LONG_S);
     int paused = g_tries >= SHORT_TRIES;
@@ -392,15 +430,22 @@ static void supervise(const mb_snapshot_t * s, time_t now) {
 static void tile_text(const mb_snapshot_t * s, int en, char * value, size_t vn, char * sub, size_t sn) {
     char code[24];
     mb_format_code(s->pairing_code, code, sizeof code);
-    if (g_action == MB_ACT_RESET) {
+    if (g_action == MB_ACT_INSTALL) {
+        if (s->setup_unpacking) snprintf(value, vn, "...");
+        else snprintf(value, vn, "%d%%", s->setup_percent);
+        snprintf(sub, sn, "%s", s->setup_unpacking ? (en ? "Unpacking bridge" : "Bridge uitpakken")
+                                                   : (en ? "Downloading bridge" : "Bridge downloaden"));
+    } else if (g_action == MB_ACT_RESET) {
         snprintf(value, vn, "...");
         snprintf(sub, sn, "%s", en ? "Removing pairing" : "Koppeling wissen");
     } else if (g_action != MB_ACT_IDLE || s->service == MB_SVC_STARTING) {
         snprintf(value, vn, "...");
-        snprintf(sub, sn, "%s", en ? "Bridge is starting" : "Bridge start op");
+        snprintf(sub, sn, "%s", en ? "Starting, 1-2 min" : "Start op, 1-2 min");
     } else if (s->service == MB_SVC_MISSING) {
         snprintf(value, vn, "--");
-        snprintf(sub, sn, "%s", en ? "Bridge not installed" : "Bridge niet geinstalleerd");
+        if (g_last_action == MB_ACT_INSTALL && g_last_failed)
+            snprintf(sub, sn, "%s", en ? "Installation failed" : "Installatie mislukt");
+        else snprintf(sub, sn, "%s", en ? "Bridge not installed" : "Bridge ontbreekt nog");
     } else if (s->service == MB_SVC_STOPPED) {
         snprintf(value, vn, "%s", en ? "Off" : "Uit");
         snprintf(sub, sn, "%s", en ? "Service stopped" : "Service gestopt");

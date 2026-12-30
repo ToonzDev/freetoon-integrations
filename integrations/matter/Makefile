@@ -1,7 +1,6 @@
 # Matter for FreeToon: daemon + LVGL UI plugin.
 #
 #   make TARGET=toon2            daemon freetoon-app-matter.toon2 + matter_ui.toon2.so (Linaro armhf)
-#   make TARGET=toon1            the same for Toon 1 (ARMv5; the bridge itself needs a Toon 2)
 #   make abi-check TARGET=...    nothing may need a newer glibc than the Toon has
 #   make test                    host unit test of the shared logic (cc on the Mac/PC)
 #   make preview                 host render of the screen into preview/*.png (needs FREETOON_SRC)
@@ -14,18 +13,13 @@ UI_SRC       := $(FREETOON_SRC)/lvgl_ui_recovered/src
 TC_ROOT      ?= $(HOME)/toolchains
 TARGET       ?= toon2
 
-ifeq ($(TARGET),toon1)
-  CROSS       := $(TC_ROOT)/toon1-toolchain/bin/arm-linux-
-  SYSROOTFLAG := --sysroot=$(TC_ROOT)/toon1-toolchain/arm-buildroot-linux-gnueabi/sysroot
-  ARCHFLAGS   := -march=armv5te -marm -mfloat-abi=soft -DTOON1
-  GLIBC_MAX   := 18
-else ifeq ($(TARGET),toon2)
+ifeq ($(TARGET),toon2)
   CROSS       := $(TC_ROOT)/linaro/bin/arm-linux-gnueabihf-
   SYSROOTFLAG := --sysroot=$(TC_ROOT)/linaro/arm-linux-gnueabihf/libc
   ARCHFLAGS   :=
   GLIBC_MAX   := 21
 else
-  $(error Unknown TARGET '$(TARGET)' - use toon2 or toon1)
+  $(error Unknown TARGET '$(TARGET)' - only toon2: Node.js does not run on a Toon 1)
 endif
 
 CC      := $(CROSS)gcc
@@ -73,6 +67,6 @@ preview:
 	sh tools/shots.sh
 
 clean:
-	rm -f freetoon-app-matter.toon1 freetoon-app-matter.toon2 matter_ui.toon1.so matter_ui.toon2.so \
+	rm -f freetoon-app-matter.toon2 matter_ui.toon2.so \
 	      tests/test_logic
 	rm -rf tests/test_logic.dSYM preview/build

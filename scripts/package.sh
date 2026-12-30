@@ -20,8 +20,13 @@ for d in "$INTEGRATIONS_DIR"/*; do
                 echo "  -> Compiling $BIN for Toon 2 (ARMv7)..."
                 make -C "$d" clean || true
                 make -C "$d" TARGET=toon2 OUT="$BIN.toon2"
-                echo "  -> Compiling $BIN for Toon 1 (ARMv5)..."
-                make -C "$d" TARGET=toon1 OUT="$BIN.toon1"
+                if grep -q '"only_toon":[ ]*"2"' "$d/manifest.json"; then
+                    echo "  -> Toon 2 only: no Toon 1 build"
+                else
+                    echo "  -> Compiling $BIN for Toon 1 (ARMv5)..."
+                    make -C "$d" TARGET=toon1 OUT="$BIN.toon1"
+                    chmod +x "$d/$BIN.toon1"
+                fi
 
                 echo "  -> Generating multi-arch launcher wrapper $BIN..."
                 cat > "$d/$BIN" <<EOF
@@ -37,7 +42,7 @@ case "\$ARCH" in
         ;;
 esac
 EOF
-                chmod +x "$d/$BIN" "$d/$BIN.toon1" "$d/$BIN.toon2"
+                chmod +x "$d/$BIN" "$d/$BIN.toon2"
             fi
         fi
 

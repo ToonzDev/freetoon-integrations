@@ -78,7 +78,8 @@
       "version": "1.0.0",
       "description": "Alleen voor live video op een Toon 1 (oude videoroute); werkt niet op een Toon 2. Voor de deurbelpopup met camerabeeld is geen app nodig: die zit in FreeToon zelf (Instellingen > Home Assistant > deurbel, of POST /api/doorbell).",
       "category": "home",
-      "url": "https://raw.githubusercontent.com/ToonzDev/freetoon-integrations/main/packages/camera.tgz"
+      "url": "https://raw.githubusercontent.com/ToonzDev/freetoon-integrations/main/packages/camera.tgz",
+      "only_toon": "1"
     },
     {
       "id": "inverters",
@@ -159,11 +160,12 @@
     {
       "id": "matter",
       "name": "Matter Bridge",
-      "version": "1.0.0",
-      "description": "Koppelscherm voor de Matter Bridge (Apple Woning, Google Home). Vereist de Matter Bridge-service (Toon 2).",
+      "version": "1.1.0",
+      "description": "Deel de thermostaat en energiemeter van je Toon met Apple Woning, Google Home en andere Matter-apps. De bridge zelf komt vanzelf mee (42 MB, 320 MB ruimte nodig). Alleen voor de Toon 2.",
       "category": "home",
       "url": "https://raw.githubusercontent.com/ToonzDev/freetoon-integrations/main/packages/matter.tgz",
-      "min_toonui": "1.0.12"
+      "min_toonui": "1.0.53",
+      "only_toon": "2"
     },
     {
       "id": "bambuddy",

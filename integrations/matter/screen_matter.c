@@ -151,14 +151,15 @@ static void load(void) {
     mb_default_paths(&s_paths);
 #ifdef MB_HOST_PREVIEW
     /* host preview: every file in one folder */
-    static char buf[7][300];
+    static char buf[8][300];
     const char * root = getenv("MATTER_ROOT");
     if (root && root[0]) {
-        const char * names[7] = { "status.json", "prefs.json", "comfort.json", "service.pid", "service.log",
-                                  "action.json", "service.sh" };
-        for (int i = 0; i < 7; i++) snprintf(buf[i], sizeof buf[i], "%s/%s", root, names[i]);
+        const char * names[8] = { "status.json", "prefs.json", "comfort.json", "service.pid", "service.log",
+                                  "action.json", "service.sh", "progress" };
+        for (int i = 0; i < 8; i++) snprintf(buf[i], sizeof buf[i], "%s/%s", root, names[i]);
         s_paths.status = buf[0]; s_paths.prefs = buf[1]; s_paths.comfort = buf[2]; s_paths.pidfile = buf[3];
         s_paths.service_log = buf[4]; s_paths.action = buf[5]; s_paths.script = buf[6];
+        s_paths.progress = buf[7];
     }
 #endif
     mb_snapshot_load(&s_snap, &s_paths, settings.language == LANG_EN);
@@ -183,6 +184,7 @@ static unsigned long signature(void) {
     h = h * 33 + (unsigned long)s->autostart_paused;
     h = h * 33 + (unsigned long)s->last_failed;
     h = h * 33 + (unsigned long)s->last_done;
+    h = h * 33 + (unsigned long)(s->setup_percent * 2 + s->setup_unpacking);
     h = h * 33 + (unsigned long)s->n_devices;
     h = h * 33 + (unsigned long)settings.language;
     h = h * 33 + (unsigned long)THEME_BG + (unsigned long)THEME_ACCENT;
@@ -347,12 +349,13 @@ static state_text_t service_text(void) {
     mb_action_t busy = busy_action();
     if (busy == MB_ACT_RESET) return (state_text_t){ tr("Koppeling wissen", "Removing pairing"), THEME_WARNING };
     if (busy == MB_ACT_RESTART) return (state_text_t){ tr("Herstarten", "Restarting"), THEME_WARNING };
+    if (busy == MB_ACT_INSTALL) return (state_text_t){ tr("Installeren", "Installing"), THEME_WARNING };
     if (busy == MB_ACT_START) return (state_text_t){ tr("Wordt gestart", "Starting"), THEME_WARNING };
     switch (s_snap.service) {
     case MB_SVC_RUNNING:  return (state_text_t){ tr("Actief", "Running"), THEME_ACCENT };
     case MB_SVC_STARTING: return (state_text_t){ tr("Start op", "Starting"), THEME_WARNING };
     case MB_SVC_STOPPED:  return (state_text_t){ tr("Gestopt", "Stopped"), THEME_DANGER };
-    default:              return (state_text_t){ tr("Niet gevonden", "Not found"), THEME_TEXT_MUTED };
+    default:              return (state_text_t){ tr("Ontbreekt nog", "Not installed"), THEME_TEXT_MUTED };
     }
 }
 
@@ -399,7 +402,8 @@ static void note_text(char * out, size_t n, uint32_t * color) {
                                               "Pairing removed. Also remove the bridge in your Home app.")
                                          : tr("Service opnieuw gestart.", "Service restarted."));
         }
-        return;
+        if (out[0] || s_snap.service == MB_SVC_STARTING) return;
+        /* restarted, but it stopped again: say why, below */
     }
     if (s_snap.service == MB_SVC_STOPPED || s_snap.service == MB_SVC_MISSING) {
         if (s_snap.log_error[0]) {
@@ -487,6 +491,41 @@ static void on_reset(lv_event_t * e) { (void)e; open_confirm(MB_ACT_RESET); }
 
 static void on_close(lv_event_t * e) { (void)e; ui_pop(); }
 
+static void on_install(lv_event_t * e) {
+    (void)e;
+    s_cmd_error = 0;
+    if (s_snap.daemon_alive && mb_send_command(MB_COMMAND_PATH, mb_action_name(MB_ACT_INSTALL)) == 0) {
+        s_sent = MB_ACT_INSTALL;
+        s_sent_at = time(NULL);
+    } else {
+        s_cmd_error = 1;
+    }
+    request_rebuild();
+}
+
+/* Why the bridge is not there: the last installation's exit code. */
+static const char * missing_text(void) {
+    if (s_snap.last_action == MB_ACT_INSTALL && s_snap.last_failed) switch (s_snap.last_code) {
+    case MB_SETUP_NO_ROOM:
+        return tr("Er is te weinig ruimte op deze Toon: de bridge heeft 320 MB nodig.",
+                  "There is not enough room on this Toon: the bridge needs 320 MB.");
+    case MB_SETUP_DOWNLOAD:
+        return tr("Het downloaden lukte niet. De Toon probeert het over een kwartier opnieuw.",
+                  "The download did not work. The Toon tries again in 15 minutes.");
+    case MB_SETUP_CHECKSUM:
+        return tr("Een gedownload bestand was beschadigd. De Toon probeert het over een kwartier opnieuw.",
+                  "A downloaded file was damaged. The Toon tries again in 15 minutes.");
+    case MB_SETUP_NOT_HERE:
+        return tr("De Matter Bridge werkt niet op deze Toon: hij heeft een Toon 2 nodig.",
+                  "The Matter Bridge does not work on this Toon: it needs a Toon 2.");
+    default:
+        return tr("De installatie is mislukt. De Toon probeert het over een kwartier opnieuw.",
+                  "The installation failed. The Toon tries again in 15 minutes.");
+    }
+    return tr("De Toon downloadt de bridge zo vanzelf (ongeveer 42 MB).",
+              "The Toon downloads the bridge by itself shortly (about 42 MB).");
+}
+
 static void on_device(lv_event_t * e) {
     int idx = (int)(intptr_t)lv_event_get_user_data(e);
     if (idx < 0 || idx >= s_snap.n_devices) return;
@@ -503,6 +542,24 @@ static void build_pairing(lv_obj_t * body) {
     lv_coord_t tw = LEFT_W - 2 * INSET;
     mb_action_t busy = busy_action();
 
+    if (busy == MB_ACT_INSTALL) {
+        lv_obj_t * sp = spinner(c, SX(G(10)));
+        lv_obj_align(sp, LV_ALIGN_TOP_MID, 0, SY(G(12)));
+        centered(c, tr("Matter Bridge installeren", "Installing Matter Bridge"),
+                 THEME_FONT_TITLE, THEME_TEXT_HI, SY(G(26)), tw);
+        char st[64];
+        if (s_snap.setup_unpacking) snprintf(st, sizeof st, "%s", tr("Uitpakken", "Unpacking"));
+        else snprintf(st, sizeof st, tr("Downloaden: %d%%", "Downloading: %d%%"), s_snap.setup_percent);
+        centered(c, st, THEME_FONT_BODY, THEME_TEXT_HI, SY(G(31)), tw);
+        lv_obj_t * bar = surface(c, INSET, SY(G(35)), tw, SY(G(1)), THEME_ROW_BG, SY(4));
+        int pct = s_snap.setup_unpacking ? 100 : s_snap.setup_percent;
+        if (pct > 0) surface(bar, 0, 0, tw * pct / 100, SY(G(1)), THEME_ACCENT, SY(4));
+        centered(c, tr("Dit gebeurt eenmalig en duurt een paar minuten. Je kunt dit scherm gewoon sluiten.",
+                       "This happens once and takes a few minutes. You can close this screen."),
+                 THEME_FONT_BODY, THEME_TEXT_DIM, SY(G(39)), tw);
+        return;
+    }
+
     if (busy != MB_ACT_IDLE || s_snap.service == MB_SVC_STARTING) {
         lv_obj_t * sp = spinner(c, SX(G(10)));
         lv_obj_align(sp, LV_ALIGN_TOP_MID, 0, SY(G(16)));
@@ -511,10 +568,10 @@ static void build_pairing(lv_obj_t * body) {
                           : tr("Matter Bridge start op", "Matter Bridge is starting");
         centered(c, head, THEME_FONT_TITLE, THEME_TEXT_HI, SY(G(30)), tw);
         centered(c, busy == MB_ACT_RESET
-                 ? tr("Dit duurt een paar minuten. Daarna verschijnt hier weer de code om te koppelen.",
-                      "This takes a few minutes. The setup code then shows here again.")
-                 : tr("Dit duurt ongeveer een minuut. De code om te koppelen verschijnt zodra de bridge klaar is.",
-                      "This takes about a minute. The setup code shows once the bridge is ready."),
+                 ? tr("Dit duurt een tot twee minuten. Daarna verschijnt hier weer de code om te koppelen.",
+                      "This takes one to two minutes. The setup code then shows here again.")
+                 : tr("Dit duurt een tot twee minuten. De code om te koppelen verschijnt zodra de bridge klaar is.",
+                      "This takes one to two minutes. The setup code shows once the bridge is ready."),
                  THEME_FONT_BODY, THEME_TEXT_DIM, SY(G(35)), tw);
         return;
     }
@@ -522,22 +579,18 @@ static void build_pairing(lv_obj_t * body) {
     if (s_snap.service == MB_SVC_MISSING || s_snap.service == MB_SVC_STOPPED) {
         int missing = s_snap.service == MB_SVC_MISSING;
         emblem(c, missing ? LV_SYMBOL_DOWNLOAD : LV_SYMBOL_POWER, THEME_TEXT_DIM, THEME_ROW_BG, SY(G(12)));
-        centered(c, missing ? tr("Matter Bridge niet gevonden", "Matter Bridge not found")
+        centered(c, missing ? tr("Matter Bridge ontbreekt nog", "Matter Bridge not installed yet")
                             : tr("Matter Bridge staat uit", "Matter Bridge is off"),
                  THEME_FONT_TITLE, THEME_TEXT_HI, SY(G(27)), tw);
-#ifdef TOON1
-        const char * why = tr("De Matter Bridge heeft een Toon 2 nodig: Node.js draait niet op een Toon 1.",
-                              "The Matter Bridge needs a Toon 2: Node.js does not run on a Toon 1.");
-#else
         const char * why = missing
-            ? tr("Deze app gebruikt de service van de Matter Bridge-app van ToonSoftwareCollective. "
-                 "Installeer die eerst; daarna verschijnt hier de code om te koppelen.",
-                 "This app uses the service of the ToonSoftwareCollective Matter Bridge app. Install that "
-                 "first; the setup code then shows here.")
+            ? missing_text()
             : tr("FreeToon start hem vanzelf opnieuw. Gaat dat niet, gebruik dan Herstart.",
                  "FreeToon starts it again by itself. If that does not work, use Restart.");
-#endif
         centered(c, why, THEME_FONT_BODY, THEME_TEXT_DIM, SY(G(32)), tw);
+        if (missing && s_snap.last_action == MB_ACT_INSTALL && s_snap.last_failed
+            && s_snap.last_code != MB_SETUP_NOT_HERE)
+            button(c, (LEFT_W - SX(G(32))) / 2, SY(G(45)), SX(G(32)), BTN_H, THEME_BTN_BG, THEME_TEXT_HI,
+                   tr("Nu opnieuw proberen", "Try again now"), on_install, 0);
         return;
     }
 

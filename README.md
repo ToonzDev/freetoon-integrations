@@ -47,3 +47,5 @@ Every catalog entry has a `category`. The Marktplaats window in FreeToon groups 
 
 An entry without a `category`, or with another word, is shown under "Overige" (other). Put `category` before `url` and keep the entry readable; an older FreeToon ignores the field.
 
+An app for one kind of Toon has `"only_toon": "1"` or `"2"` (also in its `manifest.json`: `scripts/package.sh` then skips the Toon 1 build). FreeToon 1.0.53 and later show "Vereist Toon 2" on the other Toon; an older FreeToon ignores the field.
+
