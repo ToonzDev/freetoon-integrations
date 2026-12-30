@@ -61,6 +61,7 @@ test:
 	$(HOSTCC) -std=c99 -D_POSIX_C_SOURCE=200809L -D_DARWIN_C_SOURCE -Wall -Wextra -g tests/test_logic.c $(LOGIC) \
 	    -o tests/test_logic -lm
 	./tests/test_logic
+	sh tests/test_service.sh
 
 preview:
 	$(MAKE) -f tools/preview.mk FREETOON_SRC=$(FREETOON_SRC)

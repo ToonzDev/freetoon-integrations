@@ -1,4 +1,4 @@
-# Matter Bridge for FreeToon (1.1.0)
+# Matter Bridge for FreeToon (1.1.1)
 
 Shares the Toon thermostat and energy meter with Apple Home, Google Home and
 other Matter controllers, for a **Toon 2** running FreeToon (original firmware
@@ -28,8 +28,12 @@ ARMv7): the catalog says `"only_toon": "2"` and there is no Toon 1 build.
 
 What differs from the ToonStore version:
 
-- works on ReToon: the plugin asks for the figures on port 80 (original
-  firmware) and else on FreeToon's own port 10081;
+- the plugin asks FreeToon for the figures (port 10081), so they are the ones on
+  the screen, also on ReToon and with a HomeWizard, Home Assistant or another
+  Toon as the source; the original firmware (port 80) only when FreeToon has not
+  answered for a minute;
+- a storage lock left by a restart or a power cut is removed before the start:
+  with an unlucky process number the bridge would never start again;
 - every Toon makes its own pairing code (`home/toon-pairing`);
 - Matterbridge's web page (port 8283, no password) is off;
 - swap (160 MB) only when less than 260 MB of memory is available.

@@ -37,6 +37,24 @@ is_running() {
     { tr '\0' ' ' < "/proc/$_pid/cmdline"; } 2>/dev/null | grep -q "$SERVICE_ROOT"
 }
 
+# The bridge locks its storage with a file that holds its pid. After a restart
+# of the Toon or a power cut that file is still there, and the number may belong
+# to another program by now: the bridge then says "Storage is locked by another
+# process" and stops, every time. Remove a lock whose owner is not our bridge.
+drop_stale_locks() {
+    for _lock in "$MATTERBRIDGE_HOME"/.matterbridge/*/*/matter.lock \
+                 "$MATTERBRIDGE_HOME"/.matterbridge/*/matter.lock; do
+        [ -e "$_lock" ] || continue
+        _owner="${_lock%.lock}.pid"
+        _pid=""
+        [ -r "$_owner" ] && read -r _pid _rest < "$_owner"      # "<pid> <token>"
+        if [ -n "$_pid" ] && { tr '\0' ' ' < "/proc/$_pid/cmdline"; } 2>/dev/null | grep -q "$SERVICE_ROOT"; then
+            continue
+        fi
+        rm -f "$_owner" "$_lock" && say "removed an old storage lock (pid ${_pid:-?})"
+    done
+}
+
 allow_udp_rule() {
     firewall="$1"
     shift
@@ -132,6 +150,7 @@ start_service() {
     cd "$MATTERBRIDGE_HOME" 2>/dev/null || cd /
     # Matterbridge looks for its web page files in the app folder.
     [ -e "$APP_ROOT/apps" ] || ln -s node_modules/matterbridge/apps "$APP_ROOT/apps"
+    drop_stale_locks
     swap_if_needed
     ensure_pairing
     ensure_toon_plugin

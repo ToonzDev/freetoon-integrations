@@ -1,7 +1,7 @@
 {
   "id": "matter",
   "name": "Matter Bridge",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "only_toon": "2",
   "binary": "freetoon-app-matter",
   "args": [],

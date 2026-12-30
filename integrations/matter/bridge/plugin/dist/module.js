@@ -22,9 +22,14 @@ const STATUS_PATH = '/var/volatile/tmp/toon-matter-bridge/status.json';
 const COMMISSIONED_FABRICS_PATH = '/mnt/data/tsc/matter-service/home/.matterbridge/matterstorage/Matterbridge/root.operationalCredentials.commissionedFabrics';
 const TOON_THERMOSTAT_ID = 'toon-thermostat';
 const TOON_ENERGY_ID = 'toon-energy-meter';
-// The original firmware answers these calls on port 80; on ReToon port 80 is
-// another web page and FreeToon answers them on 10081.
-const TOON_BASES = ['http://127.0.0.1', 'http://127.0.0.1:10081'];
+// FreeToon answers these calls on 10081 with the figures on its own screen: also
+// from a HomeWizard, Home Assistant or another Toon. The original firmware (port
+// 80) only knows its own meter adapter and thermostat, so it comes second: when
+// FreeToon is not used. Not during a restart of FreeToon, that would show 0 W and
+// another temperature for a moment. (On ReToon port 80 is another web page.)
+const FREETOON_BASE = 'http://127.0.0.1:10081';
+const ORIGINAL_BASE = 'http://127.0.0.1';
+const FREETOON_GONE_MS = 60000;
 const TOON_THERMOSTAT_INFO = '/happ_thermstat?action=getThermostatInfo';
 const TOON_ENERGY_INFO = '/happ_pwrusage?action=GetCurrentUsage';
 const POLL_MS = 5000;
@@ -78,9 +83,11 @@ async function enqueueCommand(command) {
 }
 
 let toonBase;                             // the address that answered last
+let freetoonSeen = -Infinity;             // when FreeToon answered last
 
 async function toonCall(path) {
-  const bases = toonBase ? [toonBase, ...TOON_BASES.filter((base) => base !== toonBase)] : TOON_BASES;
+  const bases = [FREETOON_BASE];
+  if (performance.now() - freetoonSeen > FREETOON_GONE_MS) bases.push(ORIGINAL_BASE);
   let failure;
   for (const base of bases) {
     try {
@@ -89,6 +96,7 @@ async function toonCall(path) {
       const data = await response.json();
       if (data?.result !== 'ok') throw new Error('geen geldig antwoord');
       toonBase = base;
+      if (base === FREETOON_BASE) freetoonSeen = performance.now();
       return data;
     } catch (error) {
       failure = error;
