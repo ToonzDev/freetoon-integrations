@@ -15,13 +15,17 @@ at most 31), the name in Dutch (`nl`) and English (`en`), and `credit`. At most 
 **Changing one:** also give it a number `"v":1` in `index.json` (then 2, and so on). The Toon keeps the previews until it
 restarts and only fetches one again when that number changes.
 
+**Removing one:** delete the three files and its line in `index.json` (no comma after the last line). A Toon that shows it
+keeps its own copy.
+
 **Adding one:** the three files, a line in `index.json` and a line in the table below. Baseline JPEG, not progressive: the
 Toon cannot read those. Only photos in the public domain, or our own. The Toon darkens a photo by itself, a light one more
 than a dark one.
 
 ## Where they come from
 
-NASA and NOAA photos are free to use. They do not endorse FreeToon.
+Photos by NASA, NOAA and the National Park Service (NPS) are in the public domain, StockSnap photos are CC0 (free, no
+conditions). None of them endorse FreeToon.
 
 | Photo | Made by | Source |
 |---|---|---|
@@ -30,6 +34,16 @@ NASA and NOAA photos are free to use. They do not endorse FreeToon.
 | Humpback whale | Ed Lyman, NOAA | <https://commons.wikimedia.org/wiki/File:HIHWNMS_upside_down_humpback_whale_(48771005683).jpg> |
 | Dolphin | NOAA, Hawaiian Islands Humpback Whale National Marine Sanctuary | <https://commons.wikimedia.org/wiki/File:HIHWNMS_-_Dolphin_(31392265361).jpg> |
 | Sea turtle | Nick Zachar, NOAA | <https://commons.wikimedia.org/wiki/File:HIHWNMS_Sea_turtle_(50040736918).jpg> |
+| Snowy egret | NASA | <https://images.nasa.gov/details/KSC-20190925-PH-GEB01_0013> |
+| Osprey | NASA | <https://images.nasa.gov/details/KSC-20190925-PH-GEB01_0006> |
+| Roseate spoonbill | NASA | <https://images.nasa.gov/details/KSC-2009-1988> |
+| Autumn forest | Mary, StockSnap (CC0) | <https://stocksnap.io/photo/autumn-forest-2CH3OLNYOZ> |
+| Waterfall | Little Visuals, StockSnap (CC0) | <https://stocksnap.io/photo/waterfall-river-0918E4B436> |
+| Green gorge | Nathan Anderson, StockSnap (CC0) | <https://stocksnap.io/photo/waterfalls-river-GDL223DOEH> |
+| Lavender field | Bonnie Moreland, StockSnap (CC0) | <https://stocksnap.io/photo/purple-flowers-REQVXIRRCL> |
+| Sun over the sea | NASA | <https://images.nasa.gov/details/KSC-20200715-PH-JBS01_0019> |
+| Milky Way | Joshua Tree National Park (NPS) | <https://commons.wikimedia.org/wiki/File:Milky_Way_Galaxy_of_Joshua_Tree_(18202055872).jpg> |
+| Starry night | Patrick Myers, NPS | <https://commons.wikimedia.org/wiki/File:Milky_Way_over_dunes_in_Great_Sand_Dunes_National_Park,_Colorado,_United_States.jpg> |
 | Europe at night | NASA (Mike Fossum) | <https://images.nasa.gov/details/iss029e021987> |
 | Aurora | NASA | <https://images.nasa.gov/details/iss058e005282> |
 | Sunrise | NASA | <https://images.nasa.gov/details/iss071e439624> |
