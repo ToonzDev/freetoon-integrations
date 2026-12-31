@@ -161,7 +161,7 @@
       "id": "matter",
       "name": "Matter Bridge",
       "version": "1.1.1",
-      "description": "Deel de thermostaat en energiemeter van je Toon met Apple Woning, Google Home en andere Matter-apps. De bridge zelf komt vanzelf mee (42 MB, 320 MB ruimte nodig). Alleen voor de Toon 2.",
+      "description": "Deel de thermostaat van je Toon met Apple Woning, Google Home en andere Matter-apps. De energiemeter werkt alleen in apps die dat ondersteunen; Apple Woning nog niet. De bridge zelf komt vanzelf mee (42 MB, 320 MB ruimte nodig). Alleen voor de Toon 2.",
       "category": "home",
       "url": "https://raw.githubusercontent.com/ToonzDev/freetoon-integrations/main/packages/matter.tgz",
       "min_toonui": "1.0.53",

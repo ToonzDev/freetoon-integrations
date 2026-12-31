@@ -98,7 +98,8 @@ Log: `/var/volatile/tmp/integration-matter.log`; the bridge's own log is
 2. Open the Matter tile on the Toon.
 3. Home app: **+** > **Add Accessory**, scan the QR code (or **More options** and
    type the code). At "Uncertified Accessory": **Add Anyway**.
-4. Choose a room; the thermostat (and the energy meter, if shared) appear.
+4. Choose a room; the thermostat appears. Apple Home lists the energy meter as not
+   supported (a tester, 31 Dec 2026): it is a Matter "electrical sensor".
 
 Google Home: **+** > **Set up device** > **Matter-enabled device**, same code.
 
