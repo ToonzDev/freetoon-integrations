@@ -26,13 +26,12 @@ than a dark one.
 
 Photos by NASA, NOAA and the National Park Service (NPS) are in the public domain, StockSnap photos are CC0 (free, no
 conditions). None of them endorse FreeToon.
+The paintings are so old that they are in the public domain; they are cut to the shape of the screen.
 
 | Photo | Made by | Source |
 |---|---|---|
 | Whale and calf | NOAA, Hawaiian Islands Humpback Whale National Marine Sanctuary | <https://commons.wikimedia.org/wiki/File:HIHWNMS_-_humpback_and_calf_(28206860216).jpg> |
-| Whales | Dave Glickman, NOAA Photo Library (sanc0604) | <https://commons.wikimedia.org/wiki/File:Sanc0604.jpg> |
 | Humpback whale | Ed Lyman, NOAA | <https://commons.wikimedia.org/wiki/File:HIHWNMS_upside_down_humpback_whale_(48771005683).jpg> |
-| Dolphin | NOAA, Hawaiian Islands Humpback Whale National Marine Sanctuary | <https://commons.wikimedia.org/wiki/File:HIHWNMS_-_Dolphin_(31392265361).jpg> |
 | Sea turtle | Nick Zachar, NOAA | <https://commons.wikimedia.org/wiki/File:HIHWNMS_Sea_turtle_(50040736918).jpg> |
 | Snowy egret | NASA | <https://images.nasa.gov/details/KSC-20190925-PH-GEB01_0013> |
 | Osprey | NASA | <https://images.nasa.gov/details/KSC-20190925-PH-GEB01_0006> |
@@ -43,9 +42,8 @@ conditions). None of them endorse FreeToon.
 | Lavender field | Bonnie Moreland, StockSnap (CC0) | <https://stocksnap.io/photo/purple-flowers-REQVXIRRCL> |
 | Sun over the sea | NASA | <https://images.nasa.gov/details/KSC-20200715-PH-JBS01_0019> |
 | Milky Way | Joshua Tree National Park (NPS) | <https://commons.wikimedia.org/wiki/File:Milky_Way_Galaxy_of_Joshua_Tree_(18202055872).jpg> |
-| Starry night | Patrick Myers, NPS | <https://commons.wikimedia.org/wiki/File:Milky_Way_over_dunes_in_Great_Sand_Dunes_National_Park,_Colorado,_United_States.jpg> |
+| Starry sky | Patrick Myers, NPS | <https://commons.wikimedia.org/wiki/File:Milky_Way_over_dunes_in_Great_Sand_Dunes_National_Park,_Colorado,_United_States.jpg> |
 | Europe at night | NASA (Mike Fossum) | <https://images.nasa.gov/details/iss029e021987> |
-| Aurora | NASA | <https://images.nasa.gov/details/iss058e005282> |
 | Sunrise | NASA | <https://images.nasa.gov/details/iss071e439624> |
 | Sunset | NASA (Chris Williams) | <https://images.nasa.gov/details/iss074e0046371> |
 | The Bahamas | NASA | <https://images.nasa.gov/details/iss071e449837> |
@@ -54,3 +52,9 @@ conditions). None of them endorse FreeToon.
 | Saturn | NASA/JPL/Space Science Institute | <https://images.nasa.gov/details/PIA06193> |
 | Andromeda | NASA/JPL/California Institute of Technology | <https://images.nasa.gov/details/PIA04921> |
 | Carina Nebula | NASA, ESA, CSA, STScI | <https://images.nasa.gov/details/carina_nebula> |
+| The Night Watch | Rembrandt van Rijn, 1642 | <https://commons.wikimedia.org/wiki/File:La_ronda_de_noche,_por_Rembrandt_van_Rijn.jpg> |
+| Girl with a Pearl Earring | Johannes Vermeer, about 1665 | <https://commons.wikimedia.org/wiki/File:1665_Girl_with_a_Pearl_Earring.jpg> |
+| View of Delft | Johannes Vermeer, about 1661 | <https://commons.wikimedia.org/wiki/File:Vermeer-view-of-delft.jpg> |
+| Windmill at Wijk | Jacob van Ruisdael, about 1670 | <https://commons.wikimedia.org/wiki/File:The_Windmill_at_Wijk_bij_Duurstede_1670_Ruisdael.jpg> |
+| The Starry Night | Vincent van Gogh, 1889 | <https://commons.wikimedia.org/wiki/File:Van_Gogh_-_Starry_Night_-_Google_Art_Project.jpg> |
+| The Great Wave | Katsushika Hokusai, about 1831 | <https://commons.wikimedia.org/wiki/File:Great_Wave_off_Kanagawa2.jpg> |

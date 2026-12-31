@@ -1,9 +1,7 @@
 {
   "photos": [
     {"id": "walvis-kalf", "nl": "Walvis met kalf", "en": "Whale and calf", "credit": "NOAA, Hawaiian Islands Humpback Whale National Marine Sanctuary"},
-    {"id": "walvissen", "nl": "Walvissen", "en": "Whales", "credit": "Dave Glickman, NOAA Photo Library (sanc0604)"},
     {"id": "bultrug", "nl": "Bultrug", "en": "Humpback whale", "credit": "Ed Lyman, NOAA"},
-    {"id": "dolfijn", "nl": "Dolfijn", "en": "Dolphin", "credit": "NOAA, Hawaiian Islands Humpback Whale National Marine Sanctuary"},
     {"id": "zeeschildpad", "nl": "Zeeschildpad", "en": "Sea turtle", "credit": "Nick Zachar, NOAA"},
     {"id": "zilverreiger", "nl": "Zilverreiger", "en": "Snowy egret", "credit": "NASA"},
     {"id": "visarend", "nl": "Visarend", "en": "Osprey", "credit": "NASA"},
@@ -14,9 +12,8 @@
     {"id": "lavendel", "nl": "Lavendelveld", "en": "Lavender field", "credit": "Bonnie Moreland, StockSnap (CC0)"},
     {"id": "duinen", "nl": "Zon boven zee", "en": "Sun over the sea", "credit": "NASA"},
     {"id": "melkweg", "nl": "Melkweg", "en": "Milky Way", "credit": "Joshua Tree National Park (NPS)"},
-    {"id": "sterrennacht", "nl": "Sterrennacht", "en": "Starry night", "credit": "Patrick Myers, NPS"},
+    {"id": "sterrennacht", "nl": "Sterrenhemel", "en": "Starry sky", "credit": "Patrick Myers, NPS"},
     {"id": "europa-nacht", "nl": "Europa bij nacht", "en": "Europe at night", "credit": "NASA (Mike Fossum)"},
-    {"id": "poollicht", "nl": "Poollicht", "en": "Aurora", "credit": "NASA"},
     {"id": "zonsopkomst", "nl": "Zonsopkomst", "en": "Sunrise", "credit": "NASA"},
     {"id": "zonsondergang", "nl": "Zonsondergang", "en": "Sunset", "credit": "NASA (Chris Williams)"},
     {"id": "bahamas", "nl": "Bahama's", "en": "The Bahamas", "credit": "NASA"},
@@ -24,6 +21,12 @@
     {"id": "aarde-maan", "nl": "Aarde en maan", "en": "Earth and Moon", "credit": "NASA"},
     {"id": "saturnus", "nl": "Saturnus", "en": "Saturn", "credit": "NASA/JPL/Space Science Institute"},
     {"id": "andromeda", "nl": "Andromeda", "en": "Andromeda", "credit": "NASA/JPL/California Institute of Technology"},
-    {"id": "carinanevel", "nl": "Carinanevel", "en": "Carina Nebula", "credit": "NASA, ESA, CSA, STScI"}
+    {"id": "carinanevel", "nl": "Carinanevel", "en": "Carina Nebula", "credit": "NASA, ESA, CSA, STScI"},
+    {"id": "nachtwacht", "nl": "De Nachtwacht", "en": "The Night Watch", "credit": "Rembrandt van Rijn, 1642"},
+    {"id": "meisje-parel", "nl": "Meisje met parel", "en": "Girl with a Pearl", "credit": "Johannes Vermeer, about 1665"},
+    {"id": "gezicht-op-delft", "nl": "Gezicht op Delft", "en": "View of Delft", "credit": "Johannes Vermeer, about 1661"},
+    {"id": "molen", "nl": "Molen bij Wijk", "en": "Windmill at Wijk", "credit": "Jacob van Ruisdael, about 1670"},
+    {"id": "van-gogh-sterren", "nl": "Sterrennacht", "en": "The Starry Night", "credit": "Vincent van Gogh, 1889"},
+    {"id": "grote-golf", "nl": "De grote golf", "en": "The Great Wave", "credit": "Katsushika Hokusai, about 1831"}
   ]
 }
