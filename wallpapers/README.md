@@ -12,6 +12,9 @@ Toon fetches the list and the small previews when that window opens, and only th
 `index.json` holds the list, in the order in which the window shows it: `id` (the file name: small letters, digits and `-`,
 at most 31), the name in Dutch (`nl`) and English (`en`), and `credit`. At most 40 photos.
 
+**Changing one:** also give it a number `"v":1` in `index.json` (then 2, and so on). The Toon keeps the previews until it
+restarts and only fetches one again when that number changes.
+
 **Adding one:** the three files, a line in `index.json` and a line in the table below. Baseline JPEG, not progressive: the
 Toon cannot read those. Only photos in the public domain, or our own. The Toon darkens a photo by itself, a light one more
 than a dark one.
