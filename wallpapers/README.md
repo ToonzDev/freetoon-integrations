@@ -10,7 +10,12 @@ Toon fetches the list and the small previews when that window opens, and only th
 | `thumb/` | the preview, 240x141 | both |
 
 `index.json` holds the list, in the order in which the window shows it: `id` (the file name: small letters, digits and `-`,
-at most 31), the name in Dutch (`nl`) and English (`en`), and `credit`. At most 40 photos.
+at most 31), the category (`cat`), the name in Dutch (`nl`) and English (`en`), and `credit`. At most 200 photos; FreeToon 1.0.54
+shows the first 40.
+
+`cats` holds the categories, at most 16 (up to six fit side by side, with more the tabs scroll sideways): `id` (at most 15 letters) and the name on the tab in Dutch and English (at most about 10
+letters, else it does not fit). FreeToon (from 1.0.55) gives each one a tab, in this order. A category without photos has no tab; a
+photo without a category is under "Overig". Put a new photo in the list after the others of its category.
 
 **Changing one:** also give it a number `"v":1` in `index.json` (then 2, and so on). The Toon keeps the previews until it
 restarts and only fetches one again when that number changes.
