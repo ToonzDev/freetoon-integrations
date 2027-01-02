@@ -21,7 +21,10 @@ trap 'rm -rf "$STAGE"' EXIT
 tar xzf "$TGZ" -C "$STAGE" manifest.json
 ID=$(sed -n 's/^ *"id": *"\([a-z0-9-]*\)".*/\1/p' "$STAGE/manifest.json" | head -n 1)
 BIN=$(sed -n 's/^ *"binary": *"\([^"]*\)".*/\1/p' "$STAGE/manifest.json" | head -n 1)
-[ -n "$ID" ] && [ -n "$BIN" ] || { echo "manifest.json without id/binary" >&2; exit 1; }
+[ -n "$ID" ] || { echo "manifest.json without id" >&2; exit 1; }
+if [ -z "$BIN" ] && ! tar tzf "$TGZ" | grep -q "${ID}_tile\.toon[12]\.so$"; then
+    echo "manifest.json without binary, and no ${ID}_tile.toon1.so / .toon2.so" >&2; exit 1
+fi
 case "$BIN" in */*|.*|*..*) echo "manifest binary '$BIN' must be a plain file name" >&2; exit 1 ;; esac
 
 DIR=/mnt/data/integrations/$ID
@@ -30,6 +33,7 @@ ROW_ID=i$(printf "%s" "$ID" | md5sum | cut -c1-3)
 ROW="$ROW_ID:2345:respawn:$DIR/$BIN >> $LOG 2>&1"
 
 mkdir -p "$DIR"
+rm -f "$DIR/$ID"_tile.*.so               # never write over a library that FreeToon has loaded
 tar xzf "$TGZ" -C "$DIR"
 chmod +x "$DIR/$BIN" "$DIR/$BIN".toon1 "$DIR/$BIN".toon2 2>/dev/null || true
 chown -R 0:0 "$DIR" 2>/dev/null || true
@@ -37,6 +41,19 @@ chmod -R go-w "$DIR" 2>/dev/null || true
 # Not from the catalog: FreeToon (integrations-install.sh run) starts apps that
 # left the catalog no more, except those with this marker.
 touch "$DIR/.local"
+
+# toonui scans /mnt/data/integrations/*/manifest.json only at start. The
+# marker tells ui_launcher.sh this restart is deliberate (no crash-loop count).
+restart_toonui() {
+    [ "${NO_TOONUI_RESTART:-0}" = 1 ] && return 0
+    touch /var/volatile/tmp/toonui_restart
+    killall toonui 2>/dev/null || pkill -x toonui 2>/dev/null || true
+}
+if [ -z "$BIN" ]; then                   # only a tile: nothing to start
+    restart_toonui
+    echo "installed $ID in $DIR (a tile only). Add it: Settings > Tegelindeling > + Tegel, tab Apps."
+    exit 0
+fi
 
 if grep -q "^$ROW_ID:" /etc/inittab && ! grep -q "^$ROW_ID:.*$DIR/" /etc/inittab; then
     echo "inittab row $ROW_ID belongs to something else - not touching it" >&2; exit 1
@@ -69,11 +86,6 @@ if [ -n "$pids" ]; then
 fi
 kill -HUP 1 2>/dev/null || telinit q 2>/dev/null || true
 
-# toonui scans /mnt/data/integrations/*/manifest.json only at start. The
-# marker tells ui_launcher.sh this restart is deliberate (no crash-loop count).
-if [ "${NO_TOONUI_RESTART:-0}" != 1 ]; then
-    touch /var/volatile/tmp/toonui_restart
-    killall toonui 2>/dev/null || pkill -x toonui 2>/dev/null || true
-fi
+restart_toonui
 echo "installed $ID in $DIR (inittab row $ROW_ID). Bind the tile: Settings > Tiles."
 echo "logs: $LOG and /var/volatile/tmp/toonui.log"

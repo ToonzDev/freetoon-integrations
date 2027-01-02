@@ -12,6 +12,7 @@ mkdir -p "$PACKAGES_DIR"
 for d in "$INTEGRATIONS_DIR"/*; do
     if [ -d "$d" ]; then
         id="$(basename "$d")"
+        BIN=""
         echo "Processing $id ..."
 
         if [ -f "$d/manifest.json" ]; then
@@ -44,6 +45,13 @@ esac
 EOF
                 chmod +x "$d/$BIN" "$d/$BIN.toon2"
             fi
+        fi
+
+        # An app that only draws a tile (README, own_tile) has no program, but then the library for both Toons.
+        if [ -f "$d/manifest.json" ] && [ -z "${BIN:-}" ]; then
+            for a in toon1 toon2; do
+                [ -f "$d/${id}_tile.$a.so" ] || { echo "$id: no binary in manifest.json and no ${id}_tile.$a.so" >&2; exit 1; }
+            done
         fi
 
         echo "Packaging $id -> $PACKAGES_DIR/$id.tgz ..."

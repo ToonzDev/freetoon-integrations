@@ -47,5 +47,13 @@ Every catalog entry has a `category`. The Marktplaats window in FreeToon groups 
 
 An entry without a `category`, or with another word, is shown under "Overige" (other). Put `category` before `url` and keep the entry readable; an older FreeToon ignores the field.
 
+### An app that draws its own tile
+
+An app can bring a small library that draws its tile on the home screen, and a block for the dim screen. How to make one, with an example: [plugin-sdk](https://github.com/ToonzDev/freetoon-lvgl/tree/main/plugin-sdk) in the FreeToon repository.
+
+- The libraries `<id>_tile.toon1.so` and `<id>_tile.toon2.so` go in `integrations/<id>/`, next to `manifest.json`. `make package` of the plugin-sdk builds both. Put your source in `integrations/<id>/tile/`.
+- **Only a tile, no program:** leave out `binary` in `manifest.json`. `scripts/package.sh` then only makes the package. Such an app needs `"min_toonui": "1.0.55"` in the catalog, because an older FreeToon refuses an app without a program. With only a block for the dim screen: `"1.0.56"`.
+- In the catalog: `"own_tile": "home"`, `"dim"` or `"home,dim"`, whatever the app brings. FreeToon 1.0.56 and later then show the label "Eigen tegel" and say in the Info window how to add the tile. An older FreeToon ignores the field.
+
 An app for one kind of Toon has `"only_toon": "1"` or `"2"` (also in its `manifest.json`: `scripts/package.sh` then skips the Toon 1 build). FreeToon 1.0.53 and later show "Vereist Toon 2" on the other Toon; an older FreeToon ignores the field.
 
