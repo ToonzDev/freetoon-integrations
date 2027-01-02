@@ -182,6 +182,16 @@
       "description": "De eerstvolgende treinen vanaf je station met vertraging en spoorwijziging (eigen NS API-sleutel).",
       "category": "info",
       "url": "https://raw.githubusercontent.com/ToonzDev/freetoon-integrations/main/packages/ns.tgz"
+    },
+    {
+      "id": "voorbeeldweer",
+      "name": "Huis met weer",
+      "version": "1.0.0",
+      "description": "Een tegel met een huis en het weer van nu: regen, sneeuw, zon of maan. De schoorsteen rookt als de ketel brandt, en de afvalbak van de volgende keer staat ernaast. Toevoegen: Instellingen > Weergave > Tegelindeling > + Tegel.",
+      "category": "info",
+      "url": "https://raw.githubusercontent.com/ToonzDev/freetoon-integrations/main/packages/voorbeeldweer.tgz",
+      "min_toonui": "1.0.55",
+      "own_tile": "home,dim"
     }
   ]
 }

@@ -1,0 +1,8 @@
+{
+  "id": "voorbeeldweer",
+  "name": "Huis met weer",
+  "version": "1.0.0",
+  "tile": { "type": "tile_plugin", "title": "Huis met weer" },
+  "description": "Een tekening van een huis met het weer van nu, de temperatuur binnen en buiten en de volgende afvalbak. De schoorsteen rookt als de ketel brandt.",
+  "license": "MIT"
+}
